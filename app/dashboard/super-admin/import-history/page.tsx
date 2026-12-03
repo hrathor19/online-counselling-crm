@@ -93,7 +93,7 @@ export default function ImportHistoryPage() {
           });
         }
         if (r.data.length === 0) return toast({ title: 'The file has no rows', variant: 'destructive' });
-        if (r.data.length > 5000) return toast({ title: 'Max 5,000 rows per import', description: 'Split the file and try again.', variant: 'destructive' });
+        if (r.data.length > 15000) return toast({ title: 'Max 15,000 rows per import', description: 'Split the file and try again.', variant: 'destructive' });
         setRows(r.data);
         void send(true, r.data, f);
       },

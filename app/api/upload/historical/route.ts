@@ -45,7 +45,7 @@ const rowSchema = z.object({
 const bodySchema = z.object({
   fileName: z.string().min(1),
   dryRun:   z.boolean().default(true),
-  rows:     z.array(rowSchema).min(1).max(5000),
+  rows:     z.array(rowSchema).min(1).max(15000),
 });
 
 const IMPORT_REMARK = 'Imported from previous records';
@@ -220,7 +220,7 @@ export async function POST(req: NextRequest) {
       await tx.leadInterest.createMany({ data: interests });
       if (feedbacks.length) await tx.leadFeedback.createMany({ data: feedbacks });
       return b;
-    }, { timeout: 120_000, maxWait: 20_000 });
+    }, { timeout: 300_000, maxWait: 20_000 });
 
     await logActivity({
       userId,

@@ -466,7 +466,10 @@ model Permission {
 }
 
 model Lead {
-  id            String     @id @default(dbgenerated("('LID' || nextval('lead_id_seq'::regclass))"))
+  // LID00001 style: lead_id_next() is a database function ('LID' + the next
+  // lead_id_seq number, zero-padded to 5 digits, growing past 99999). It must
+  // exist in the database before `prisma db push` — it travels with pg_dump.
+  id            String     @id @default(dbgenerated("lead_id_next()"))
   name          String
   email         String
   phone         String
