@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useMemo, useRef, useEffect } from 'react';
+import { canSeeLeadSource } from '@/lib/lead-source-visibility';
 import { useSession } from 'next-auth/react';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -914,6 +915,7 @@ export default function DashboardPage() {
                 onChange={setFilter('leadOrigin')}
                 options={filterOptions.leadOrigins.map((o) => ({ value: o, label: o }))}
               />
+              {canSeeLeadSource(role) && (
               <FilterDropdown
                 icon={Megaphone}
                 iconColor="text-orange-600" iconBg="bg-orange-500/10"
@@ -922,6 +924,7 @@ export default function DashboardPage() {
                 onChange={setFilter('campaign')}
                 options={filterOptions.campaigns.map((c) => ({ value: c, label: c }))}
               />
+              )}
             </>
           )}
 

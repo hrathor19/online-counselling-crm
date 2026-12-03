@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { canSeeLeadSource } from '@/lib/lead-source-visibility';
 import type { PrismaClient, Role } from '@prisma/client';
 import { LeadStatus } from '@prisma/client';
 import { istStartOfDay, istEndOfDay } from '@/lib/ist-time';
@@ -159,7 +160,9 @@ export async function buildNonFeedbackFilters(
   const states      = splitCsv(q.state);
   const courses     = splitCsv(q.course);
   const colleges    = splitCsv(q.college);
-  const campaigns   = splitCsv(q.campaign);
+  // Lead Source is not visible to counselling roles, so they cannot filter by it
+  // either — filtering would reveal it. See lib/lead-source-visibility.ts.
+  const campaigns   = canSeeLeadSource(sessionUser.role) ? splitCsv(q.campaign) : [];
   const leadTypes   = splitCsv(q.leadType);
   const leadOrigins = splitCsv(q.leadOrigin);
   const zones       = splitCsv(q.zone);

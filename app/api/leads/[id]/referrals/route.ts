@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { canSeeLeadSource } from '@/lib/lead-source-visibility';
 import { getServerSession } from 'next-auth';
 import { z } from 'zod';
 import { authOptions } from '@/lib/auth';
@@ -66,7 +67,17 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
       },
     });
 
-    return NextResponse.json(referrals);
+    // What was sent to a college (and its reply) is built from the lead's fields,
+    // Lead Source included, so counselling roles get only the delivery status.
+    const hideBodies = !canSeeLeadSource(session.user.role);
+    return NextResponse.json(
+      hideBodies
+        ? referrals.map((r) => ({
+            ...r,
+            integrationLogs: r.integrationLogs.map(({ requestBody: _rb, responseBody: _rs, requestUrl: _ru, ...log }) => log),
+          }))
+        : referrals,
+    );
   } catch (error) {
     console.error('[leads/[id]/referrals GET]', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
@@ -191,7 +202,6 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
           state: true,
           course: true,
           college: true,
-          campaign: true,
           createdAt: true,
           assignedTo: { select: { id: true, name: true } },
         },

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { canSeeLeadSource } from '@/lib/lead-source-visibility';
 import { collegeLeadFields } from '@/lib/college-lead-fields';
 import { nonFeedbackQuerySchema, buildNonFeedbackFilters, buildFeedbackFilter } from '@/lib/lead-query-filters';
 import { getServerSession } from 'next-auth';
@@ -242,7 +243,11 @@ export async function GET(req: NextRequest) {
       feedbackHeaders.push(`Follow-up ${i} Status`, `Follow-up ${i} Remarks`, `Follow-up ${i} Date & Time`);
     }
 
-    const allHeaders = [...fixedHeaders, ...feedbackHeaders];
+    // Lead Source is not exported to counselling roles — the file would carry
+    // it out of the system, past every other control. See lib/lead-source-visibility.ts.
+    const hideSource = !canSeeLeadSource(session.user.role);
+    const sourceIdx  = fixedHeaders.indexOf('Lead Source');
+    const allHeaders = [...fixedHeaders.filter((_, i) => !(hideSource && i === sourceIdx)), ...feedbackHeaders];
 
     const displayId = (id: string) =>
       'L' + id.replace(/\D/g, '').slice(-9).padStart(9, '0');
@@ -300,7 +305,7 @@ export async function GET(req: NextRequest) {
         lastFb?.feedbackOption?.label ?? '',
         lastFb?.remarks ?? '',
         lastFb ? fmtIstDateTime(lastFb.createdAt) : '',
-      ].map(esc);
+      ].map(esc).filter((_, i) => !(hideSource && i === sourceIdx));
 
       const fbCols: string[] = [];
       for (let i = 0; i < maxFeedbacks; i++) {

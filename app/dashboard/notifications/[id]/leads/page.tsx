@@ -8,7 +8,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import {
   ArrowLeft, Loader2, MessageSquarePlus, Phone, MapPin,
-  BookOpen, Megaphone, CheckCircle2,
+  BookOpen, CheckCircle2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -33,7 +33,6 @@ interface NotificationLead {
   phone: string;
   city: string | null;
   course: string | null;
-  campaign: string | null;
   status: string;
   currentFeedbackOptionId: string | null;
   _count: { feedbacks: number };
@@ -167,7 +166,6 @@ export default function NotificationLeadsPage() {
                   <TableHead>Phone</TableHead>
                   <TableHead>City</TableHead>
                   <TableHead>Course</TableHead>
-                  <TableHead>Lead Source</TableHead>
                   <TableHead>Last Feedback</TableHead>
                   <TableHead>Follow-ups</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
@@ -204,15 +202,6 @@ export default function NotificationLeadsPage() {
                         {lead.course ? (
                           <span className="flex items-center gap-1 text-sm">
                             <BookOpen className="h-3 w-3 text-muted-foreground" /> {lead.course}
-                          </span>
-                        ) : (
-                          <span className="text-xs text-muted-foreground">—</span>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        {lead.campaign ? (
-                          <span className="flex items-center gap-1 text-sm">
-                            <Megaphone className="h-3 w-3 text-muted-foreground" /> {lead.campaign}
                           </span>
                         ) : (
                           <span className="text-xs text-muted-foreground">—</span>

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { withoutLeadSource } from '@/lib/lead-source-visibility';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
@@ -35,7 +36,7 @@ export async function GET(req: NextRequest, { params }: { params: { batchId: str
     const masked = await isMaskedRole(session.user.role);
     return NextResponse.json({
       success: true,
-      leads: masked ? leads.map((l) => maskContact(l, true)) : leads,
+      leads: (masked ? leads.map((l) => maskContact(l, true)) : leads).map((l) => withoutLeadSource(l, session.user.role)),
       masked,
     });
   } catch (error) {

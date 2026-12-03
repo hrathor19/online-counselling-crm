@@ -131,7 +131,7 @@ export async function GET(req: NextRequest) {
             select: {
               id: true, name: true, email: true, phone: true,
               city: true, state: true, course: true, college: true,
-              campaign: true, leadType: true, leadOrigin: true, leadZone: true,
+              leadType: true, leadOrigin: true, leadZone: true,
               status: true, createdAt: true, updatedAt: true,
               assignedTo: { select: { id: true, name: true } },
               feedbacks: {

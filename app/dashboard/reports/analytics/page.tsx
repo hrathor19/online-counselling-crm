@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useMemo } from 'react';
+import { canSeeLeadSource } from '@/lib/lead-source-visibility';
 import { useSession } from 'next-auth/react';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -124,6 +125,8 @@ function StatCard({ icon: Icon, label, value, color }: {
 export default function AnalyticsPage() {
   const { data: session } = useSession();
   const isTL = session?.user?.role === 'COUNSELLING_TL';
+  // Team Leads cannot see Lead Source — not as a grouping, a filter or a column.
+  const showLeadSource = canSeeLeadSource(session?.user?.role);
 
   // Applied state (drives the query)
   const [applied, setApplied]   = useState<Filters>(EMPTY_FILTERS);
@@ -449,6 +452,7 @@ export default function AnalyticsPage() {
               </div>
 
               {/* Lead Source */}
+              {showLeadSource && (
               <div className="space-y-1">
                 <Label className="text-xs text-muted-foreground">Lead Source</Label>
                 <Select value={pending.campaign || '__all__'} onValueChange={(v) => setPending({ ...pending, campaign: v === '__all__' ? '' : v })}>
@@ -461,6 +465,7 @@ export default function AnalyticsPage() {
                   </SelectContent>
                 </Select>
               </div>
+              )}
 
               {/* Lead Type */}
               <div className="space-y-1">
@@ -491,7 +496,7 @@ export default function AnalyticsPage() {
       {/* ── Group By ──────────────────────────────────────────────────────── */}
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm font-medium text-muted-foreground shrink-0">Group by:</span>
-        {ALL_DIMS.map((d) => {
+        {ALL_DIMS.filter((d) => d !== 'campaign' || showLeadSource).map((d) => {
           const active = pendingDims.includes(d);
           return (
             <button

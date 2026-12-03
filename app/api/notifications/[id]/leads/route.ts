@@ -9,7 +9,6 @@ const LEAD_SELECT = {
   phone: true,
   city: true,
   course: true,
-  campaign: true,
   status: true,
   currentFeedbackOptionId: true,
   _count: { select: { feedbacks: true } },

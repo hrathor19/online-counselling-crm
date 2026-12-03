@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useMemo, useRef, useEffect } from 'react';
+import { canSeeLeadSource } from '@/lib/lead-source-visibility';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useSession } from 'next-auth/react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -1146,7 +1147,7 @@ export function LeadDetailDrawer({ leadId, onClose, canSubmitFeedback = false }:
                           than one — see PriorInterestTrail. */}
                       <PriorInterestTrail leadId={lead.id} />
                       <InfoRow label="State / City" value={[lead.state, lead.city].filter(Boolean).join(' / ')} />
-                      <InfoRow label="Lead Source" value={lead.campaign} />
+                      {canSeeLeadSource(session?.user?.role) && <InfoRow label="Lead Source" value={lead.campaign} />}
                       <InfoRow
                         label="Date Added"
                         value={lead.createdAt ? new Date(lead.createdAt).toLocaleDateString('en-CA') : undefined}

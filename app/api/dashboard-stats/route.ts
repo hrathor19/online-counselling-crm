@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { canSeeLeadSource } from '@/lib/lead-source-visibility';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
@@ -70,7 +71,8 @@ export async function GET(request: Request) {
     const courseParam       = parse('course');
     const leadTypeParam     = parse('leadType');
     const leadOriginParam   = parse('leadOrigin');
-    const campaignParam     = parse('campaign');
+    // Lead Source is hidden from counselling roles, so they cannot filter by it.
+    const campaignParam     = canSeeLeadSource(session.user.role) ? parse('campaign') : [];
     const feedbackParam     = parse('feedback');
 
     const role = session.user.role;

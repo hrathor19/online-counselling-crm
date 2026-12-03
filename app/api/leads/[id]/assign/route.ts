@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { canSeeLeadSource, withoutLeadSource } from '@/lib/lead-source-visibility';
 import { getServerSession } from 'next-auth';
 import { z } from 'zod';
 import { authOptions } from '@/lib/auth';
@@ -145,7 +146,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     },
   }).catch((err) => console.error('[assign] notification create failed:', err));
 
-  return NextResponse.json(updated);
+  return NextResponse.json(withoutLeadSource(updated, session.user.role));
   } catch (error) {
     console.error('[leads/[id]/assign POST]', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

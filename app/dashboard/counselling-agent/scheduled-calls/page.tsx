@@ -19,7 +19,7 @@ import { useToast } from '@/components/ui/use-toast';
 interface Lead {
   id: string; name: string; email: string; phone: string;
   city?: string | null; state?: string | null; course?: string | null;
-  college?: string | null; campaign?: string | null;
+  college?: string | null;
   leadType?: string | null; leadOrigin?: string | null; leadZone?: string | null;
   status: string; createdAt: string; updatedAt: string;
   assignedTo?: { id: string; name: string } | null;

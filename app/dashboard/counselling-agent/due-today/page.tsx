@@ -14,7 +14,7 @@ interface FeedbackWithLead {
   feedbackOption: { id: string; label: string };
   lead: {
     id: string; name: string; phone: string; email: string;
-    city?: string | null; course?: string | null; campaign?: string | null;
+    city?: string | null; course?: string | null;
     status: string;
     _count: { feedbacks: number };
   };

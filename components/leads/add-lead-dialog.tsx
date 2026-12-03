@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useMemo } from 'react';
+import { useSession } from 'next-auth/react';
+import { canSeeLeadSource } from '@/lib/lead-source-visibility';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -61,6 +63,10 @@ export function AddLeadDialog({
 }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  // Counselling roles do not see Lead Source, so the field is not offered to them
+  // (and the server ignores a value sent for it).
+  const { data: session } = useSession();
+  const showLeadSource = canSeeLeadSource(session?.user?.role);
 
   const {
     register, handleSubmit, reset, setValue, watch,
@@ -94,7 +100,7 @@ export function AddLeadDialog({
     queryKey: ['dropdown-lead-sources'],
     queryFn: () => fetch('/api/dropdown-options?type=LEAD_CODE').then((r) => r.json()).then((d) => (Array.isArray(d) ? d : [])),
     staleTime: Infinity,
-    enabled: open,
+    enabled: open && showLeadSource,
   });
   const { data: coursesRaw } = useQuery<{ id: number | string; name: string }[]>({
     queryKey: ['static-courses'],
@@ -236,6 +242,7 @@ export function AddLeadDialog({
               />
               {errors.college && <p className="text-xs text-destructive">{errors.college.message}</p>}
             </div>
+            {showLeadSource && (
             <div className="space-y-1.5">
               <Label>Lead Source</Label>
               <SearchableSelect
@@ -245,6 +252,7 @@ export function AddLeadDialog({
                 placeholder="— Select Lead Source —"
               />
             </div>
+            )}
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>

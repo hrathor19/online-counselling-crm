@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { canSeeLeadSource } from '@/lib/lead-source-visibility';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
@@ -51,7 +52,9 @@ export async function GET(req: NextRequest) {
     const leadTypeVal     = sp.get('leadType');
 
     const rawDims = sp.get('groupBy')?.split(',').filter(Boolean) ?? [];
-    const dims = rawDims.filter((d): d is Dim => ALLOWED_DIMS.includes(d as Dim));
+    // Lead Source is not available to counselling roles — neither as a grouping nor a filter.
+    const sourceAllowed = canSeeLeadSource(session.user.role);
+    const dims = rawDims.filter((d): d is Dim => ALLOWED_DIMS.includes(d as Dim) && (d !== 'campaign' || sourceAllowed));
     if (dims.length === 0) dims.push('agent');
 
     // TL: always scoped to their own team
@@ -104,7 +107,7 @@ export async function GET(req: NextRequest) {
       conditions.push(`l.college = ${p()}`);
       params.push(collegeVal);
     }
-    if (campaignVal) {
+    if (campaignVal && sourceAllowed) {
       conditions.push(`l.campaign = ${p()}`);
       params.push(campaignVal);
     }
