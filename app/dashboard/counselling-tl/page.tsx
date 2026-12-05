@@ -33,7 +33,8 @@ interface Lead {
   status: string; createdAt: string;
   assignedTo?: { id: string; name: string } | null;
   assignedBy?: { id: string; name: string } | null;
-  feedbacks: unknown[];
+  /** /api/leads sends only the newest feedback (highest follow-up number). */
+  feedbacks: { followUpNumber: number; feedbackOption?: { label: string } | null }[];
   _count: { feedbacks: number };
 }
 
@@ -754,9 +755,9 @@ const FILTER_GROUPS: { group: string; filters: FilterDef[] }[] = [
     filters: [
       { key: 'feedback',  label: 'Last Feedback'    },
       { key: 'attempts',  label: 'Total Attempts'   },
-      { key: 'createdAt', label: 'Date Added Range' },
       { key: 'updatedAt', label: 'Updated Date Range' },
       { key: 'assignedAt', label: 'Assign/Reassign Date' },
+      { key: 'uploadedAt', label: 'Uploaded Date Range' },
     ],
   },
 ];
@@ -818,12 +819,12 @@ export default function CounsellingTLPage() {
   const [courseFilters,     setCourseFilters]     = useState<string[]>([]);
   const [collegeFilters,    setCollegeFilters]    = useState<string[]>([]);
   const [feedbackFilter,    setFeedbackFilter]    = useState<string[]>([]);
-  const [dateFrom,          setDateFrom]          = useState('');
-  const [dateTo,            setDateTo]            = useState('');
   const [updatedFrom,       setUpdatedFrom]       = useState('');
   const [updatedTo,         setUpdatedTo]         = useState('');
   const [assignedFrom,      setAssignedFrom]      = useState('');
   const [assignedTo,        setAssignedTo]        = useState('');
+  const [uploadedFrom,      setUploadedFrom]      = useState('');
+  const [uploadedTo,        setUploadedTo]        = useState('');
   const [attemptsOp,        setAttemptsOp]        = useState<AttemptsOp>('eq');
   const [attemptsValue,     setAttemptsValue]     = useState('');
   const [agentFilters,      setAgentFilters]      = useState<string[]>([]);
@@ -860,7 +861,7 @@ export default function CounsellingTLPage() {
     setSelectedIds([]);
     setAllFilteredSelected(false);
     lastClickedIdxRef.current = -1;
-  }, [search, assignmentFilter, cityFilters, stateFilters, campaignFilters, courseFilters, collegeFilters, agentFilters, feedbackFilter, dateFrom, dateTo, updatedFrom, updatedTo, assignedFrom, assignedTo, attemptsOp, attemptsValue, limit]);
+  }, [search, assignmentFilter, cityFilters, stateFilters, campaignFilters, courseFilters, collegeFilters, agentFilters, feedbackFilter, updatedFrom, updatedTo, assignedFrom, assignedTo, uploadedFrom, uploadedTo, attemptsOp, attemptsValue, limit]);
 
   // ── Data queries ──────────────────────────────────────────────────────────────
 
@@ -871,7 +872,7 @@ export default function CounsellingTLPage() {
   });
 
   const { data, isLoading, isFetching, refetch } = useQuery({
-    queryKey: ['tl-leads', { search, assignmentFilter, cityFilters, stateFilters, campaignFilters, courseFilters, collegeFilters, agentFilters, feedbackFilter, dateFrom, dateTo, updatedFrom, updatedTo, assignedFrom, assignedTo, attemptsOp, attemptsValue, page, limit }],
+    queryKey: ['tl-leads', { search, assignmentFilter, cityFilters, stateFilters, campaignFilters, courseFilters, collegeFilters, agentFilters, feedbackFilter, updatedFrom, updatedTo, assignedFrom, assignedTo, uploadedFrom, uploadedTo, attemptsOp, attemptsValue, page, limit }],
     queryFn: () => {
       const p = new URLSearchParams({ page: String(page), limit: String(limit), status: 'APPROVED' });
       if (search) p.set('search', search);
@@ -891,12 +892,12 @@ export default function CounsellingTLPage() {
         const optIds = feedbackFilter.filter((v) => v !== '__fresh__');
         if (optIds.length > 0) p.set('feedbackOptionIds', optIds.join(','));
       }
-      if (dateFrom) p.set('dateFrom', dateFrom);
-      if (dateTo)   p.set('dateTo',   dateTo);
       if (updatedFrom) p.set('updatedFrom', updatedFrom);
       if (updatedTo)   p.set('updatedTo',   updatedTo);
       if (assignedFrom) p.set('assignedDateFrom', assignedFrom);
       if (assignedTo)   p.set('assignedDateTo',   assignedTo);
+      if (uploadedFrom) p.set('uploadedFrom', uploadedFrom);
+      if (uploadedTo)   p.set('uploadedTo',   uploadedTo);
       const attempts = attemptsParam(attemptsOp, attemptsValue);
       if (attempts) p.set('attempts', attempts);
       return fetch(`/api/leads?${p}`).then((r) => r.json());
@@ -921,17 +922,22 @@ export default function CounsellingTLPage() {
     enabled: !!session?.user?.id,
   });
 
-  // REPORTS has no team of its own (getLeadWhereClause gives it global
-  // visibility, same as SUPER_ADMIN), so it needs the TL-then-agent picker
-  // rather than the implicit "my team" behavior COUNSELLING_TL gets.
-  const showTlPicker = session?.user?.role === 'SUPER_ADMIN' || session?.user?.role === 'REPORTS';
+  // REPORTS and OPERATIONS have no team of their own (getLeadWhereClause gives
+  // them global visibility, same as SUPER_ADMIN), so they need the
+  // TL-then-agent picker rather than the implicit "my team" behavior
+  // COUNSELLING_TL gets.
+  const showTlPicker = ['SUPER_ADMIN', 'REPORTS', 'OPERATIONS'].includes(session?.user?.role ?? '');
 
-  const { data: tlsList = [] } = useQuery<{ id: string; name: string }[]>({
-    queryKey: ['all-tls-for-assign'],
-    queryFn: () => fetch('/api/users?role=COUNSELLING_TL').then((r) => r.json()),
-    enabled: showTlPicker && !!session?.user?.id,
-    staleTime: 60_000,
-  });
+  // The TLs come from the same assignable roster as the agents, rather than
+  // /api/users?role=COUNSELLING_TL — that full user list is Super Admin /
+  // Reports only, so it refused Operations and the picker sat empty. It also
+  // means only active TLs, the only ones a lead can actually go to, are offered.
+  const tlsList = useMemo(
+    () => (Array.isArray(agents) ? agents : [])
+      .filter((a) => a.role === 'COUNSELLING_TL')
+      .map((a) => ({ id: a.id, name: a.name })),
+    [agents],
+  );
 
   const { data: filterOptions } = useQuery({
     queryKey: ['tl-filter-options'],
@@ -994,12 +1000,12 @@ export default function CounsellingTLPage() {
         : (feedbackOptions.find((o) => o.id === v)?.label ?? v);
       chips.push({ key: `fb-${v}`, label: `Last Feedback: ${fbLabel}`, onRemove: () => setFeedbackFilter((prev) => prev.filter((x) => x !== v)) });
     });
-    if (dateFrom) chips.push({ key: 'from', label: `Added From: ${dateFrom}`, onRemove: () => setDateFrom('') });
-    if (dateTo)   chips.push({ key: 'to',   label: `Added To: ${dateTo}`,     onRemove: () => setDateTo('') });
     if (updatedFrom) chips.push({ key: 'ufrom', label: `Updated From: ${updatedFrom}`, onRemove: () => setUpdatedFrom('') });
     if (updatedTo)   chips.push({ key: 'uto',   label: `Updated To: ${updatedTo}`,     onRemove: () => setUpdatedTo('') });
     if (assignedFrom) chips.push({ key: 'afrom', label: `Assigned From: ${assignedFrom}`, onRemove: () => setAssignedFrom('') });
     if (assignedTo)   chips.push({ key: 'ato',   label: `Assigned To: ${assignedTo}`,     onRemove: () => setAssignedTo('') });
+    if (uploadedFrom) chips.push({ key: 'upfrom', label: `Uploaded From: ${uploadedFrom}`, onRemove: () => setUploadedFrom('') });
+    if (uploadedTo)   chips.push({ key: 'upto',   label: `Uploaded To: ${uploadedTo}`,     onRemove: () => setUploadedTo('') });
     if (attemptsParam(attemptsOp, attemptsValue)) {
       chips.push({ key: 'attempts', label: attemptsChipLabel(attemptsOp, attemptsValue), onRemove: () => setAttemptsValue('') });
     }
@@ -1012,7 +1018,7 @@ export default function CounsellingTLPage() {
       });
     });
     return chips;
-  }, [assignmentFilter, cityFilters, stateFilters, campaignFilters, courseFilters, collegeFilters, feedbackFilter, feedbackOptions, dateFrom, dateTo, updatedFrom, updatedTo, assignedFrom, assignedTo, attemptsOp, attemptsValue, agentFilters, agents]);
+  }, [assignmentFilter, cityFilters, stateFilters, campaignFilters, courseFilters, collegeFilters, feedbackFilter, feedbackOptions, updatedFrom, updatedTo, assignedFrom, assignedTo, uploadedFrom, uploadedTo, attemptsOp, attemptsValue, agentFilters, agents]);
 
   function clearAllFilters() {
     setAssignmentFilter('all');
@@ -1022,12 +1028,12 @@ export default function CounsellingTLPage() {
     setCourseFilters([]);
     setCollegeFilters([]);
     setFeedbackFilter([]);
-    setDateFrom('');
-    setDateTo('');
     setUpdatedFrom('');
     setUpdatedTo('');
     setAssignedFrom('');
     setAssignedTo('');
+    setUploadedFrom('');
+    setUploadedTo('');
     setAttemptsValue('');
     setAttemptsOp('eq');
     setAgentFilters([]);
@@ -1095,12 +1101,12 @@ export default function CounsellingTLPage() {
       const optIds = feedbackFilter.filter((v) => v !== '__fresh__');
       if (optIds.length > 0) p.set('feedbackOptionIds', optIds.join(','));
     }
-    if (dateFrom) p.set('dateFrom', dateFrom);
-    if (dateTo)   p.set('dateTo',   dateTo);
     if (updatedFrom) p.set('updatedFrom', updatedFrom);
     if (updatedTo)   p.set('updatedTo',   updatedTo);
     if (assignedFrom) p.set('assignedDateFrom', assignedFrom);
     if (assignedTo)   p.set('assignedDateTo',   assignedTo);
+    if (uploadedFrom) p.set('uploadedFrom', uploadedFrom);
+    if (uploadedTo)   p.set('uploadedTo',   uploadedTo);
     const attemptsSel = attemptsParam(attemptsOp, attemptsValue);
     if (attemptsSel) p.set('attempts', attemptsSel);
     return p;
@@ -1353,18 +1359,6 @@ export default function CounsellingTLPage() {
                   />
                 </div>
               )}
-              {selectedFilters.includes('createdAt') && (
-                <>
-                  <div className="flex flex-col gap-1">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Date Added From</span>
-                    <Input type="date" className="h-8 w-36 text-xs" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Date Added To</span>
-                    <Input type="date" className="h-8 w-36 text-xs" value={dateTo} min={dateFrom || undefined} onChange={(e) => setDateTo(e.target.value)} />
-                  </div>
-                </>
-              )}
               {selectedFilters.includes('updatedAt') && (
                 <>
                   <div className="flex flex-col gap-1">
@@ -1386,6 +1380,18 @@ export default function CounsellingTLPage() {
                   <div className="flex flex-col gap-1">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Assigned To</span>
                     <Input type="date" className="h-8 w-36 text-xs" value={assignedTo} min={assignedFrom || undefined} onChange={(e) => setAssignedTo(e.target.value)} />
+                  </div>
+                </>
+              )}
+              {selectedFilters.includes('uploadedAt') && (
+                <>
+                  <div className="flex flex-col gap-1">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Uploaded From</span>
+                    <Input type="date" className="h-8 w-36 text-xs" value={uploadedFrom} onChange={(e) => setUploadedFrom(e.target.value)} />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Uploaded To</span>
+                    <Input type="date" className="h-8 w-36 text-xs" value={uploadedTo} min={uploadedFrom || undefined} onChange={(e) => setUploadedTo(e.target.value)} />
                   </div>
                 </>
               )}
@@ -1475,11 +1481,11 @@ export default function CounsellingTLPage() {
                     <th className="w-10 px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap">Sr No.</th>
                     <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap">Name</th>
                     <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap">Phone</th>
-                    <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap">City</th>
                     <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap">Course</th>
                     <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap">College</th>
                     <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap">Lead Source</th>
                     <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap min-w-[190px]">Assigned To</th>
+                    <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap min-w-[150px]">Last Feedback</th>
                     <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap">Calls</th>
                     <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap">Added</th>
                     {canAssign && <th className="pr-4 py-3 text-right text-[11px] font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap">Actions</th>}
@@ -1550,12 +1556,23 @@ export default function CounsellingTLPage() {
                           {lead.name}
                         </td>
                         <td className="px-4 py-3 text-sm text-muted-foreground whitespace-nowrap">{lead.phone}</td>
-                        <td className="px-4 py-3 text-sm whitespace-nowrap">{lead.city ?? '—'}</td>
                         <td className="px-4 py-3 text-sm whitespace-nowrap max-w-[200px] truncate">{lead.course ?? '—'}</td>
                         <td className="px-4 py-3 text-sm whitespace-nowrap max-w-[220px] truncate" title={lead.college ?? undefined}>{lead.college ?? '—'}</td>
                         <td className="px-4 py-3 text-sm whitespace-nowrap max-w-[200px] truncate">{lead.campaign ?? '—'}</td>
                         <td className="px-4 py-3 max-w-[210px]">
                           <AssigneeCell name={lead.assignedTo?.name ?? null} />
+                        </td>
+                        {/* Last Feedback — the same badge All Leads uses. "Fresh" when the
+                            lead has none, including after a fresh reassignment
+                            (its earlier feedback is archived, not current). */}
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          {lead.feedbacks?.[0]?.feedbackOption?.label
+                            ? <span className="inline-flex max-w-[200px] items-center truncate rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-[10px] font-semibold text-primary" title={lead.feedbacks[0].feedbackOption.label}>
+                                {lead.feedbacks[0].feedbackOption.label}
+                              </span>
+                            : <span className="inline-flex items-center rounded-full border border-border/50 bg-muted/40 px-2.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                Fresh
+                              </span>}
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-1">

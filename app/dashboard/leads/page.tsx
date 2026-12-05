@@ -100,6 +100,7 @@ const FILTER_GROUPS: { group: string; filters: FilterDef[] }[] = [
     filters: [
       { key: 'updatedAt',  label: 'Updated Date Range' },
       { key: 'assignedAt', label: 'Assign/Reassign Date' },
+      { key: 'uploadedAt', label: 'Uploaded Date Range' },
     ],
   },
 ];
@@ -272,6 +273,8 @@ export default function AllLeadsPage() {
   const [updatedDateTo,   setUpdatedDateTo]   = useState('');
   const [assignedDateFrom, setAssignedDateFrom] = useState('');
   const [assignedDateTo,   setAssignedDateTo]   = useState('');
+  const [uploadedDateFrom, setUploadedDateFrom] = useState('');
+  const [uploadedDateTo,   setUploadedDateTo]   = useState('');
   const [attemptsOp,    setAttemptsOp]    = useState<AttemptsOp>('eq');
   const [attemptsValue, setAttemptsValue] = useState('');
   /** Which column the table is sorted by; null leaves the server's default. */
@@ -346,11 +349,100 @@ export default function AllLeadsPage() {
   const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
   const [selectedIds,    setSelectedIds]    = useState<string[]>([]);
 
+  /**
+   * The view survives leaving the page.
+   *
+   * Opening a lead, checking Scheduled Calls and coming back used to land on
+   * the unfiltered list, so a counsellor working through "Not Connected" had
+   * to rebuild the filter every time. The whole view — search, every filter,
+   * the feedback pills, sort, page and page size, and which advanced filter
+   * boxes are open — is kept in this tab's sessionStorage and put back when
+   * the page mounts.
+   *
+   * - sessionStorage, not localStorage: it lasts for the working session in
+   *   this tab (navigation, Back, refresh) and starts clean in a new tab,
+   *   rather than resurfacing a filter from days ago.
+   * - Keyed by user, so a different login in the same tab never inherits it.
+   * - Restored in an effect (the page is server-rendered, where storage does
+   *   not exist), and the lead queries wait for it, so the unfiltered list
+   *   never flashes up first.
+   * - A deep link carrying its own filter (the Performance cards) wins, and
+   *   then becomes the saved view.
+   * - Storage can be unavailable (private mode, blocked site data); every
+   *   access is guarded and the page then simply behaves as it used to.
+   */
+  const viewKey = session?.user?.id ? `all-leads-view:v1:${session.user.id}` : null;
+  const [viewRestored, setViewRestored] = useState(false);
+  const arrivedWithLink =
+    linked.tlIds.length > 0 || linked.feedbackOptionIds.length > 0 ||
+    linked.feedbackCategoryIds.length > 0 || linked.fresh;
+
+  useEffect(() => {
+    if (viewRestored || !viewKey) return;
+    if (!arrivedWithLink) {
+      let saved: Record<string, unknown> | null = null;
+      try {
+        const raw = window.sessionStorage.getItem(viewKey);
+        saved = raw ? (JSON.parse(raw) as Record<string, unknown>) : null;
+      } catch { saved = null; }
+      if (saved && typeof saved === 'object') {
+        const str  = (v: unknown) => (typeof v === 'string' ? v : '');
+        const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+        const pos  = (v: unknown, fallback: number) =>
+          typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : fallback;
+        setSearch(str(saved.search));
+        setCities(list(saved.cities)); setStates(list(saved.states));
+        setCourses(list(saved.courses)); setColleges(list(saved.colleges));
+        setUpdatedDateFrom(str(saved.updatedDateFrom)); setUpdatedDateTo(str(saved.updatedDateTo));
+        setAssignedDateFrom(str(saved.assignedDateFrom)); setAssignedDateTo(str(saved.assignedDateTo));
+        setUploadedDateFrom(str(saved.uploadedDateFrom)); setUploadedDateTo(str(saved.uploadedDateTo));
+        setAttemptsOp(saved.attemptsOp === 'gt' || saved.attemptsOp === 'lt' ? saved.attemptsOp : 'eq');
+        setAttemptsValue(str(saved.attemptsValue));
+        setSortBy(typeof saved.sortBy === 'string' && saved.sortBy ? saved.sortBy : null);
+        setSortDir(saved.sortDir === 'desc' ? 'desc' : 'asc');
+        setCampaigns(list(saved.campaigns)); setWorkType(str(saved.workType));
+        setTlIds(list(saved.tlIds)); setAgentIds(list(saved.agentIds));
+        setActiveFilters(list(saved.activeFilters));
+        setFeedbackMode(saved.feedbackMode === 'fresh' || saved.feedbackMode === 'options' ? saved.feedbackMode : 'all');
+        setSelectedOptIds(list(saved.selectedOptIds));
+        setSelectedCategoryIds(list(saved.selectedCategoryIds));
+        setLimit([25, 50, 75, 100].includes(saved.limit as number) ? (saved.limit as number) : 25);
+        setPage(pos(saved.page, 1));
+      }
+    }
+    setViewRestored(true);
+    // Runs once, when the signed-in user is known.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewKey]);
+
+  useEffect(() => {
+    if (!viewRestored || !viewKey) return;
+    try {
+      window.sessionStorage.setItem(viewKey, JSON.stringify({
+        search, cities, states, courses, colleges,
+        updatedDateFrom, updatedDateTo, assignedDateFrom, assignedDateTo, uploadedDateFrom, uploadedDateTo,
+        attemptsOp, attemptsValue, sortBy, sortDir,
+        campaigns, workType, tlIds, agentIds, activeFilters,
+        feedbackMode, selectedOptIds, selectedCategoryIds,
+        page, limit,
+      }));
+    } catch { /* storage unavailable — the view just won't be remembered */ }
+  }, [
+    viewRestored, viewKey,
+    search, cities, states, courses, colleges,
+    updatedDateFrom, updatedDateTo, assignedDateFrom, assignedDateTo, uploadedDateFrom, uploadedDateTo,
+    attemptsOp, attemptsValue, sortBy, sortDir,
+    campaigns, workType, tlIds, agentIds, activeFilters,
+    feedbackMode, selectedOptIds, selectedCategoryIds,
+    page, limit,
+  ]);
+
   // Count of active filters that have a value set
   const advancedCount = [
     campaigns.length > 0, !!workType, tlIds.length > 0, agentIds.length > 0,
     !!(updatedDateFrom || updatedDateTo),
     !!(assignedDateFrom || assignedDateTo),
+    !!(uploadedDateFrom || uploadedDateTo),
     // Counted only once the box holds a usable number — an operator on its
     // own narrows nothing, so showing it as an active filter would be a lie.
     attemptsParam(attemptsOp, attemptsValue) !== null,
@@ -392,6 +484,7 @@ export default function AllLeadsPage() {
       case 'agent':             setAgentIds([]);             break;
       case 'updatedAt':         setUpdatedDateFrom(''); setUpdatedDateTo(''); break;
       case 'assignedAt':        setAssignedDateFrom(''); setAssignedDateTo(''); break;
+      case 'uploadedAt':        setUploadedDateFrom(''); setUploadedDateTo(''); break;
       case 'attempts':          setAttemptsValue(''); setAttemptsOp('eq'); break;
     }
   }
@@ -475,6 +568,8 @@ export default function AllLeadsPage() {
     if (updatedDateTo)    p.set('updatedTo', updatedDateTo);
     if (assignedDateFrom) p.set('assignedDateFrom', assignedDateFrom);
     if (assignedDateTo)   p.set('assignedDateTo', assignedDateTo);
+    if (uploadedDateFrom) p.set('uploadedFrom', uploadedDateFrom);
+    if (uploadedDateTo)   p.set('uploadedTo', uploadedDateTo);
     const attempts = attemptsParam(attemptsOp, attemptsValue);
     if (attempts) p.set('attempts', attempts);
     if (sortBy) { p.set('sortBy', sortBy); p.set('sortDir', sortDir); }
@@ -488,6 +583,7 @@ export default function AllLeadsPage() {
     search, cities, states, courses, colleges,
     updatedDateFrom, updatedDateTo,
     assignedDateFrom, assignedDateTo,
+    uploadedDateFrom, uploadedDateTo,
     attemptsOp, attemptsValue,
     sortBy, sortDir,
     campaigns, tlIds, agentIds,
@@ -496,7 +592,7 @@ export default function AllLeadsPage() {
   const { data: categoryCounts = {} } = useQuery<Record<string, number>>({
     queryKey: ['feedback-category-counts', ...baseParamsDeps],
     queryFn: () => fetch(`/api/leads/feedback-category-counts?${buildBaseParams()}`).then((r) => r.json()).then((d) => (d && typeof d === 'object' ? d : {})),
-    enabled: !!session?.user?.id,
+    enabled: !!session?.user?.id && viewRestored,
   });
 
   // ── Main query ─────────────────────────────────────────────────────────────
@@ -518,7 +614,7 @@ export default function AllLeadsPage() {
       }
       return fetch(`/api/leads?${p}`).then((r) => r.json());
     },
-    enabled: !!session?.user?.id,
+    enabled: !!session?.user?.id && viewRestored,
     placeholderData: (prev) => prev,
   });
 
@@ -567,6 +663,13 @@ export default function AllLeadsPage() {
   const leads: Lead[]      = data?.leads ?? [];
   const total: number      = data?.total ?? 0;
   const totalPages: number = data?.totalPages ?? 1;
+
+  // A remembered page can outlive the leads that filled it (reassigned,
+  // re-filtered by someone's feedback). Land on the last real page instead of
+  // an empty one.
+  useEffect(() => {
+    if (data && totalPages > 0 && page > totalPages) setPage(totalPages);
+  }, [data, page, totalPages]);
 
   const { can } = usePermissions();
   const canSubmitFeedback = can('SUBMIT_FEEDBACK');
@@ -635,6 +738,7 @@ export default function AllLeadsPage() {
     setSearch(''); setCities([]); setStates([]); setCourses([]); setColleges([]);
     setUpdatedDateFrom(''); setUpdatedDateTo('');
     setAssignedDateFrom(''); setAssignedDateTo('');
+    setUploadedDateFrom(''); setUploadedDateTo('');
     setAttemptsValue(''); setAttemptsOp('eq');
     setCampaigns([]);
     setTlIds([]); setAgentIds([]);
@@ -981,6 +1085,20 @@ export default function AllLeadsPage() {
               <div className="flex flex-col gap-1">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Assigned To</span>
                 <input type="date" value={assignedDateTo} min={assignedDateFrom || undefined} onChange={(e) => filterChange(() => setAssignedDateTo(e.target.value))}
+                  className="h-8 rounded-md border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring min-w-[140px]" />
+              </div>
+            </>
+          )}
+          {activeFilters.includes('uploadedAt') && (
+            <>
+              <div className="flex flex-col gap-1">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Uploaded From</span>
+                <input type="date" value={uploadedDateFrom} onChange={(e) => filterChange(() => setUploadedDateFrom(e.target.value))}
+                  className="h-8 rounded-md border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring min-w-[140px]" />
+              </div>
+              <div className="flex flex-col gap-1">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Uploaded To</span>
+                <input type="date" value={uploadedDateTo} min={uploadedDateFrom || undefined} onChange={(e) => filterChange(() => setUploadedDateTo(e.target.value))}
                   className="h-8 rounded-md border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring min-w-[140px]" />
               </div>
             </>

@@ -46,6 +46,9 @@ export const nonFeedbackQuerySchema = z.object({
   // `assignedToId`, which selects agents, not days.
   assignedDateFrom: z.string().optional(),
   assignedDateTo:   z.string().optional(),
+  // When the lead was uploaded — the Uploaded At column (Lead.uploadedAt).
+  uploadedFrom: z.string().optional(),
+  uploadedTo:   z.string().optional(),
   /**
    * How many times the lead has been attempted, as "<op>:<count>" —
    * "eq:3", "gt:0", "lt:5".
@@ -214,6 +217,11 @@ export async function buildNonFeedbackFilters(
   // assignment date, so it belongs in no range rather than in every one.
   if (q.assignedDateFrom) filters.push({ assignedAt: { gte: istStartOfDay(q.assignedDateFrom) } });
   if (q.assignedDateTo) filters.push({ assignedAt: { lte: istEndOfDay(q.assignedDateTo) } });
+  // Uploaded At. Same IST-day rule. A lead with no upload date (one created
+  // through the API, a referral or Add Lead — the column shows a dash) has no
+  // date to fall in a range, so it matches none, exactly like Assign Date.
+  if (q.uploadedFrom) filters.push({ uploadedAt: { gte: istStartOfDay(q.uploadedFrom) } });
+  if (q.uploadedTo) filters.push({ uploadedAt: { lte: istEndOfDay(q.uploadedTo) } });
 
   /**
    * Total attempts — one feedback is one attempt, so this counts the lead's

@@ -24,6 +24,18 @@ function fmtIstDateTime(d: Date | string): string {
 }
 
 /**
+ * DD/MM/YYYY for the lead's IST calendar day — the same day the date filters
+ * use (lib/ist-time.ts). A bare toLocaleDateString() reads the server's zone,
+ * UTC in production, so anything after 18:30 IST came out a day early: a lead
+ * the Uploaded filter included for the 27th was written as the 26th.
+ */
+function fmtIstDate(d: Date | string): string {
+  return new Date(d).toLocaleDateString('en-GB', {
+    timeZone: IST_TIMEZONE, day: '2-digit', month: '2-digit', year: 'numeric',
+  });
+}
+
+/**
  * The SAME schema the leads list uses, plus the feedback selection.
  *
  * This route used to keep its own copy, and it had drifted: the page sends 27
@@ -272,16 +284,13 @@ export async function GET(req: NextRequest) {
         l.assignedBy?.name   ?? '',
         l.assignedFrom?.name ?? '',
         l.prevAssignee2?.name ?? '',
-        // fmtIstDateTime, not the toLocaleDateString used by the three dates
-        // below it: those read whichever timezone the server keeps, which in
-        // production is UTC and so reports the wrong day for anything after
-        // 18:30 IST. This column is new, so it starts out right rather than
-        // inheriting that. The other three are left alone here — correcting
-        // them silently would shift dates in a file people reconcile against.
+        // All four dates are written in IST, the same calendar day the date
+        // filters use, so a filtered download agrees with the filter that
+        // produced it. (The three plain dates used the server's UTC day.)
         l.assignedAt ? fmtIstDateTime(l.assignedAt) : '',
-        new Date(l.updatedAt).toLocaleDateString('en-GB'),
-        new Date(l.createdAt).toLocaleDateString('en-GB'),
-        l.uploadedAt ? new Date(l.uploadedAt).toLocaleDateString('en-GB') : '',
+        fmtIstDate(l.updatedAt),
+        fmtIstDate(l.createdAt),
+        l.uploadedAt ? fmtIstDate(l.uploadedAt) : '',
         l.primaryApplicationConfirm ?? '',
         l.primaryAdmissionConfirm   ?? '',
         l.leadConfirmation          ?? '',
