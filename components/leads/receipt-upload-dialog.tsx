@@ -57,6 +57,10 @@ interface ReceiptFormState {
   altMobile: string;
   city: string;
   state: string;
+  /** Admission only. */
+  paymentMethod: '' | 'EMI' | 'SELF_PAYMENT';
+  /** Admission only, and only when paymentMethod is EMI. */
+  loanId: string;
 }
 
 function emptyForm(): ReceiptFormState {
@@ -64,7 +68,7 @@ function emptyForm(): ReceiptFormState {
     campusId: '', couponCodeApplied: 'No', referralCode: '', paidDate: '',
     receiptNumber: '', actualAmount: '', amountPaid: '', courseId: '',
     studentName: '', email: '', altEmail: '', mobile: '', altMobile: '',
-    city: '', state: '',
+    city: '', state: '', paymentMethod: '', loanId: '',
   };
 }
 
@@ -192,7 +196,12 @@ export function ReceiptUploadDialog({
   if (!form.studentName.trim()) missing.push('Student Name');
   if (!form.email.trim()) missing.push('Email');
   if (!form.mobile.trim()) missing.push('Mobile Number');
-  if (!form.state) missing.push('State');
+  // City/State are asked for on the Application form only; the Admission form
+  // asks how it was paid instead, and for the Loan ID when that is EMI.
+  const isAdmission = kind === 'ADMISSION';
+  if (!isAdmission && !form.state) missing.push('State');
+  if (isAdmission && !form.paymentMethod) missing.push('Payment Method');
+  if (isAdmission && form.paymentMethod === 'EMI' && !form.loanId.trim()) missing.push('Loan ID');
   if (!file) missing.push('Receipt File');
 
   const uploadMutation = useMutation({
@@ -216,8 +225,13 @@ export function ReceiptUploadDialog({
       fd.set('altEmail', form.altEmail.trim());
       fd.set('mobile', form.mobile.trim());
       fd.set('altMobile', form.altMobile.trim());
-      fd.set('city', form.city);
-      fd.set('state', form.state);
+      if (isAdmission) {
+        fd.set('paymentMethod', form.paymentMethod);
+        fd.set('loanId', form.paymentMethod === 'EMI' ? form.loanId.trim() : '');
+      } else {
+        fd.set('city', form.city);
+        fd.set('state', form.state);
+      }
       if (file) fd.set('file', file);
 
       const res = await fetch(`/api/leads/${leadId}/receipts`, { method: 'POST', body: fd });
@@ -324,15 +338,45 @@ export function ReceiptUploadDialog({
               onChange={(e) => patch({ altMobile: e.target.value })} />
           </Field>
 
-          <Field label="City">
-            <SearchableSelect options={cityOpts} value={form.city}
-              onChange={(v) => patch({ city: v })} placeholder="— Select City —" />
-          </Field>
+          {isAdmission ? (
+            <>
+              <Field label="Payment Method" required>
+                <select
+                  className={INPUT_CLASS}
+                  value={form.paymentMethod}
+                  // Leaving EMI clears the Loan ID, so a value typed and then
+                  // abandoned is never sent.
+                  onChange={(e) => {
+                    const v = e.target.value as ReceiptFormState['paymentMethod'];
+                    patch({ paymentMethod: v, loanId: v === 'EMI' ? form.loanId : '' });
+                  }}
+                >
+                  <option value="">— Select Payment Method —</option>
+                  <option value="EMI">EMI</option>
+                  <option value="SELF_PAYMENT">Self payment</option>
+                </select>
+              </Field>
 
-          <Field label="State" required>
-            <SearchableSelect options={stateOpts} value={form.state}
-              onChange={(v) => patch({ state: v })} placeholder="— Select State —" />
-          </Field>
+              {form.paymentMethod === 'EMI' && (
+                <Field label="Loan ID" required>
+                  <input className={INPUT_CLASS} placeholder="Loan ID" value={form.loanId}
+                    onChange={(e) => patch({ loanId: e.target.value })} />
+                </Field>
+              )}
+            </>
+          ) : (
+            <>
+              <Field label="City">
+                <SearchableSelect options={cityOpts} value={form.city}
+                  onChange={(v) => patch({ city: v })} placeholder="— Select City —" />
+              </Field>
+
+              <Field label="State" required>
+                <SearchableSelect options={stateOpts} value={form.state}
+                  onChange={(v) => patch({ state: v })} placeholder="— Select State —" />
+              </Field>
+            </>
+          )}
 
           <Field label="Form Owner Agent">
             <div className="flex h-9 w-full items-center rounded-md border border-border bg-muted/50 px-3 text-[13px] text-muted-foreground/90">

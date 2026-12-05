@@ -23,6 +23,9 @@ interface ReceiptRow {
   courseName: string;
   receiptNumber: string;
   amountPaid: string;
+  /** Admission receipts only: 'EMI' | 'SELF_PAYMENT', and the loan reference for EMI. */
+  paymentMethod: string | null;
+  loanId: string | null;
   paidDate: string;
   studentName: string;
   email: string;
@@ -345,7 +348,15 @@ export default function ReceiptApprovalsPage() {
 
                     <td className="px-3 py-2.5 whitespace-nowrap text-xs text-muted-foreground">{r.campusName}</td>
                     <td className="px-3 py-2.5 whitespace-nowrap text-xs text-muted-foreground">{r.courseName}</td>
-                    <td className="px-3 py-2.5 whitespace-nowrap text-right text-xs font-semibold tabular-nums">₹{r.amountPaid}</td>
+                    <td className="px-3 py-2.5 whitespace-nowrap text-right text-xs font-semibold tabular-nums">
+                      ₹{r.amountPaid}
+                      {/* How an admission was paid, so the reviewer sees an EMI and its loan. */}
+                      {r.paymentMethod && (
+                        <p className="mt-0.5 text-[10px] font-medium text-muted-foreground">
+                          {r.paymentMethod === 'EMI' ? `EMI${r.loanId ? ` · Loan ${r.loanId}` : ''}` : 'Self payment'}
+                        </p>
+                      )}
+                    </td>
                     <td className="px-3 py-2.5 whitespace-nowrap font-mono text-xs text-muted-foreground">{r.receiptNumber}</td>
                     <td className="px-3 py-2.5 whitespace-nowrap text-xs text-muted-foreground">
                       {new Date(r.paidDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}

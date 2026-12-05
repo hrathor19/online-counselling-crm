@@ -878,7 +878,14 @@ model LeadReceipt {
   altMobile   String?
 
   city  String?
-  state String
+  // Application receipts only — the Admission form no longer asks for City or
+  // State, so admission rows leave both empty.
+  state String?
+
+  // Admission receipts only. paymentMethod is 'EMI' or 'SELF_PAYMENT'; loanId
+  // is the loan reference, present only when the admission is paid by EMI.
+  paymentMethod String?
+  loanId        String?
 
   fileOriginalName String
   filePath         String // on-disk path, relative to the private storage root

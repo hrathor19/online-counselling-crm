@@ -47,7 +47,19 @@ const receiptSchema = z.object({
   mobile: z.string().trim().min(1).max(30),
   altMobile: z.string().trim().max(30).optional().or(z.literal('')),
   city: optionalString,
-  state: z.string().trim().min(1).max(200),
+  state: optionalString,
+  // Admission only — see the checks below.
+  paymentMethod: z.enum(['EMI', 'SELF_PAYMENT']).optional().or(z.literal('')),
+  loanId: z.string().trim().max(100).optional().or(z.literal('')),
+}).superRefine((d, ctx) => {
+  if (d.type === 'APPLICATION') {
+    // The Application form still asks for State.
+    if (!d.state) ctx.addIssue({ code: 'custom', path: ['state'], message: 'State is required' });
+    return;
+  }
+  // Admission: no City/State; Payment Method instead, and a Loan ID when it is EMI.
+  if (!d.paymentMethod) ctx.addIssue({ code: 'custom', path: ['paymentMethod'], message: 'Payment Method is required' });
+  if (d.paymentMethod === 'EMI' && !d.loanId) ctx.addIssue({ code: 'custom', path: ['loanId'], message: 'Loan ID is required for EMI' });
 });
 
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
@@ -89,6 +101,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       'type', 'campusName', 'couponCodeApplied', 'referralCode', 'paidDate',
       'receiptNumber', 'actualAmount', 'amountPaid', 'courseId', 'courseName',
       'studentName', 'email', 'altEmail', 'mobile', 'altMobile', 'city', 'state',
+      'paymentMethod', 'loanId',
     ]) {
       const v = formData.get(key);
       if (typeof v === 'string') rawFields[key] = v;
@@ -172,8 +185,13 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
         altEmail: d.altEmail || null,
         mobile: d.mobile,
         altMobile: d.altMobile || null,
-        city: d.city || null,
-        state: d.state,
+        // City/State belong to the Application form; Payment Method and Loan ID
+        // to the Admission form. Each is stored only for its own type, and the
+        // Loan ID only when the payment method is EMI.
+        city: d.type === 'APPLICATION' ? d.city || null : null,
+        state: d.type === 'APPLICATION' ? d.state || null : null,
+        paymentMethod: d.type === 'ADMISSION' ? d.paymentMethod || null : null,
+        loanId: d.type === 'ADMISSION' && d.paymentMethod === 'EMI' ? d.loanId || null : null,
         fileOriginalName: buildReceiptDisplayFileName(d.receiptNumber, d.campusName, rawFields.paidDate, file.type),
         filePath,
         fileMimeType: file.type,
