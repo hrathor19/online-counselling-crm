@@ -16,7 +16,9 @@ const ROLE_ROUTES: Record<string, Role[]> = {
   // SUPER_ADMIN sees (enforced client + API side by the ASSIGN_LEADS feature
   // flag). The more specific /team rule below still keeps the TL's own-team
   // view TL/SA-only.
-  '/dashboard/counselling-tl': ['SUPER_ADMIN', 'REPORTS', 'COUNSELLING_TL'],
+  // OPERATIONS reaches Assign Leads when Manage Permissions grants it ASSIGN_LEADS;
+  // the assign APIs check that permission themselves.
+  '/dashboard/counselling-tl': ['SUPER_ADMIN', 'REPORTS', 'OPERATIONS', 'COUNSELLING_TL'],
   '/dashboard/counselling-tl/team': ['SUPER_ADMIN', 'COUNSELLING_TL'],
   // COUNSELLING_TL because a TL now carries a queue of their own — these two
   // pages are "my leads" and "my follow-ups", and both already scope to the

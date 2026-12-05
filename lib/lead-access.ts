@@ -61,9 +61,11 @@ export function getLeadWhereClause(user: SessionUser): Prisma.LeadWhereInput {
       // point of giving them the page is checking what came in, including
       // the leads that arrived through the API or another uploader.
       //
-      // Read-only in practice rather than by this clause: the role holds
-      // neither SUBMIT_FEEDBACK nor ASSIGN_LEADS, so every write path a lead
-      // has refuses them. See DEFAULT_PERMISSIONS in lib/permissions.ts.
+      // What it may change is decided by permissions, not by this clause: by
+      // default it holds neither SUBMIT_FEEDBACK nor ASSIGN_LEADS, so the write
+      // paths refuse it. Manage Permissions can grant ASSIGN_LEADS, and then
+      // it assigns from Assign Leads exactly like Super Admin. See
+      // DEFAULT_PERMISSIONS in lib/permissions.ts.
       return {};
 
     case 'SUPER_ADMIN':

@@ -124,10 +124,12 @@ const NAV: NavEntry[] = [
         href: '/dashboard/counselling-tl',
         label: 'Assign Leads',
         icon: UserCheck,
-        // REPORTS is included because the permission matrix's Assign Leads
-        // toggle must be able to actually grant this — same page as SUPER_ADMIN
-        // uses (global TL/agent picker), not the TL's own-team-only view.
-        roles: ['SUPER_ADMIN', 'REPORTS', 'COUNSELLING_TL'],
+        // REPORTS and OPERATIONS are included because the permission matrix's
+        // Assign Leads toggle must be able to actually grant this — same page
+        // as SUPER_ADMIN uses (global TL/agent picker), not the TL's
+        // own-team-only view. The ASSIGN_LEADS feature below still decides
+        // whether the link shows.
+        roles: ['SUPER_ADMIN', 'REPORTS', 'OPERATIONS', 'COUNSELLING_TL'],
         exact: true,
         features: ['ASSIGN_LEADS'],
       },
