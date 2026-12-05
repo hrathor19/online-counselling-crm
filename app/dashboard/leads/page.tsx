@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useMemo, useRef, useEffect } from 'react';
-import { canSeeLeadSource } from '@/lib/lead-source-visibility';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useQuery } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
@@ -233,8 +232,6 @@ export default function AllLeadsPage() {
   const { toast } = useToast();
   const { data: session } = useSession();
   const role = session?.user?.role;
-  // Counselling Agents and Team Leads never see Lead Source (also enforced by the API).
-  const showLeadSource = canSeeLeadSource(role);
 
   // Basic filters — all multi-select
   /**
@@ -928,7 +925,7 @@ export default function AllLeadsPage() {
               />
             </div>
           )}
-          {showLeadSource && activeFilters.includes('campaign') && (
+          {activeFilters.includes('campaign') && (
             <div className="flex flex-col gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Lead Source</span>
               <MultiSelectFilter placeholder="All Campaigns" options={campaignOptions} selected={campaigns} onChange={(v) => filterChange(() => setCampaigns(v))} loading={optsLoading} />
@@ -1029,7 +1026,7 @@ export default function AllLeadsPage() {
                   the database could order by. */}
               <th className="whitespace-nowrap px-3 py-2.5 text-left text-[10px] font-bold uppercase tracking-wider text-muted-foreground min-w-[160px]">Feedback</th>
               <th className="whitespace-nowrap px-3 py-2.5 text-left text-[10px] font-bold uppercase tracking-wider text-muted-foreground min-w-[130px]">Profile %</th>
-              {showLeadSource && <SortableTh label="Lead Source"          sortKey="campaign"   sortBy={sortBy} sortDir={sortDir} onSort={onSort} className="min-w-[130px]" />}
+              <SortableTh label="Lead Source"          sortKey="campaign"   sortBy={sortBy} sortDir={sortDir} onSort={onSort} className="min-w-[130px]" />
               <SortableTh label="Assign/Reassign Date" sortKey="assignedAt" sortBy={sortBy} sortDir={sortDir} onSort={onSort} className="min-w-[150px]" />
               <SortableTh label="Updated At"           sortKey="updatedAt"  sortBy={sortBy} sortDir={sortDir} onSort={onSort} className="min-w-[130px]" />
               <SortableTh label="Uploaded At"          sortKey="uploadedAt" sortBy={sortBy} sortDir={sortDir} onSort={onSort} className="min-w-[130px]" />
@@ -1142,7 +1139,7 @@ export default function AllLeadsPage() {
                         </div>
                       </td>
 
-                      {showLeadSource && <td className="px-3 py-2.5 whitespace-nowrap text-xs text-muted-foreground">{lead.campaign || '—'}</td>}
+                      <td className="px-3 py-2.5 whitespace-nowrap text-xs text-muted-foreground">{lead.campaign || '—'}</td>
 
                       {/* Assign/Reassign date — assignedAt is rewritten by every
                           handover, so this is the most recent one, not the
@@ -1160,7 +1157,7 @@ export default function AllLeadsPage() {
                 })}
                 {leads.length === 0 && (
                   <tr>
-                    <td colSpan={showLeadSource ? 16 : 15} className="px-3 py-16 text-center text-muted-foreground text-sm">
+                    <td colSpan={16} className="px-3 py-16 text-center text-muted-foreground text-sm">
                       No leads found matching the current filters.
                     </td>
                   </tr>
@@ -1206,7 +1203,7 @@ export default function AllLeadsPage() {
             {FILTER_GROUPS.map(({ group, filters }) => {
               // hide TL/Agent if the role doesn't show them
               const visible = filters.filter(
-                (f) => (f.key !== 'tl' || showTlFilter) && (f.key !== 'agent' || showAgentFilter) && (f.key !== 'campaign' || showLeadSource)
+                (f) => (f.key !== 'tl' || showTlFilter) && (f.key !== 'agent' || showAgentFilter)
               );
               if (visible.length === 0) return null;
               const allChecked = visible.every((f) => dialogFilters.includes(f.key));

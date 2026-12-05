@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { canSeeLeadSource, withoutLeadSource } from '@/lib/lead-source-visibility';
 import { collegeLeadFields } from '@/lib/college-lead-fields';
 import { getServerSession } from 'next-auth';
 import { z } from 'zod';
@@ -143,7 +142,7 @@ export async function POST(req: NextRequest) {
         state:       d.state?.trim()      || null,
         course:      d.course?.trim()     || null,
         college,
-        campaign:    canSeeLeadSource(session.user.role) ? d.campaign?.trim() || null : null,
+        campaign:    d.campaign?.trim()   || null,
         leadType:    d.leadType?.trim()   || null,
         leadOrigin:  d.leadOrigin?.trim() || null,
         leadZone:    collegeConfig?.collegeZone ?? null,
@@ -247,9 +246,6 @@ export async function GET(req: NextRequest) {
 
   const skip = (page - 1) * limit;
 
-  // Sorting by Lead Source would reveal it to a role that may not see it.
-  const sortBy = parsed.data.sortBy === 'campaign' && !canSeeLeadSource(session.user.role) ? undefined : parsed.data.sortBy;
-
   const accessClause = getLeadWhereClause({ id: session.user.id, role: session.user.role });
   const filters = await buildNonFeedbackFilters(prisma, parsed.data, session.user);
 
@@ -270,8 +266,8 @@ export async function GET(req: NextRequest) {
         where,
         skip,
         take: limit,
-        orderBy: sortBy
-          ? orderForSort(sortBy, parsed.data.sortDir)
+        orderBy: parsed.data.sortBy
+          ? orderForSort(parsed.data.sortBy, parsed.data.sortDir)
           // Untouched default: a counsellor opens this to see what they were
           // given most recently, everyone else to see what came in last.
           : ['COUNSELLING_AGENT', 'COUNSELLING_TL'].includes(session.user.role)
@@ -310,7 +306,7 @@ export async function GET(req: NextRequest) {
     // college's existing leads, which is the point of it.
     const { clientTypeOf } = await collegeLeadFields(prisma);
     const withClientType = leads.map((l) => ({
-      ...withoutLeadSource(l, session.user.role),
+      ...l,
       clientType: clientTypeOf(l.college),
     }));
 

@@ -1,7 +1,6 @@
 'use client';
 
 import { useSession } from 'next-auth/react';
-import { canSeeLeadSource } from '@/lib/lead-source-visibility';
 import {
   Dialog,
   DialogContent,
@@ -70,7 +69,7 @@ export function LeadDetailModal({ lead, open, onClose, canUnmask = false }: Lead
             <InfoRow label="State" value={lead.state} />
             <InfoRow label="Course" value={lead.course} />
             <InfoRow label="College" value={lead.college} />
-            {canSeeLeadSource(session?.user?.role) && <InfoRow label="Lead Source" value={lead.campaign} />}
+            <InfoRow label="Lead Source" value={lead.campaign} />
             {showLeadType && <InfoRow label="Lead Type" value={lead.leadType} />}
             <InfoRow label="Lead Origin" value={lead.leadOrigin} />
             <InfoRow label="Lead Zone" value={lead.leadZone} />

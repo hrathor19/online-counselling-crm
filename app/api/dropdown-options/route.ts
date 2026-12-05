@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { canSeeLeadSource } from '@/lib/lead-source-visibility';
 import { getServerSession } from 'next-auth';
 import { z } from 'zod';
 import { authOptions } from '@/lib/auth';
@@ -64,13 +63,9 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    // The list of Lead Sources (type LEAD_CODE) is not for counselling roles either.
-    const sourceHidden = !canSeeLeadSource(session.user.role);
-    if (sourceHidden && typeParam === 'LEAD_CODE') return NextResponse.json([]);
-
     const options = await prisma.dropdownOption.findMany({
       where: {
-        ...(typeParam ? { type: typeParam as DropdownType } : sourceHidden ? { type: { not: 'LEAD_CODE' as DropdownType } } : {}),
+        ...(typeParam ? { type: typeParam as DropdownType } : {}),
         ...(showAll ? {} : { isActive: true }),
       },
       orderBy: [{ value: 'asc' }],

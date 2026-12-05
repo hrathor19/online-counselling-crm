@@ -26,6 +26,7 @@ interface NotificationLead {
   phone: string;
   city: string | null;
   course: string | null;
+  campaign: string | null;
   status: string;
   currentFeedbackOptionId: string | null;
   _count: { feedbacks: number };

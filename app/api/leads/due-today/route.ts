@@ -26,7 +26,7 @@ export async function GET() {
       lead: {
         select: {
           id: true, name: true, phone: true, email: true, city: true,
-          course: true, status: true,
+          course: true, campaign: true, status: true,
           _count: { select: { feedbacks: true } },
         },
       },

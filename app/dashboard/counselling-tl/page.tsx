@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useRef, useMemo, useEffect } from 'react';
-import { canSeeLeadSource } from '@/lib/lead-source-visibility';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
 import {
@@ -805,8 +804,6 @@ function AssigneeCell({ name }: { name: string | null }) {
 
 export default function CounsellingTLPage() {
   const { data: session } = useSession();
-  // Team Leads never see Lead Source (also enforced by the API); this page is shared with Super Admin.
-  const showLeadSource = canSeeLeadSource(session?.user?.role);
   const { toast } = useToast();
   const qc = useQueryClient();
   const { can } = usePermissions();
@@ -988,7 +985,7 @@ export default function CounsellingTLPage() {
     });
     cityFilters.forEach((v)       => chips.push({ key: `city-${v}`,        label: `City: ${v}`,        onRemove: () => setCityFilters((p)       => p.filter((x) => x !== v)) }));
     stateFilters.forEach((v)      => chips.push({ key: `state-${v}`,       label: `State: ${v}`,       onRemove: () => setStateFilters((p)      => p.filter((x) => x !== v)) }));
-    if (showLeadSource) campaignFilters.forEach((v)   => chips.push({ key: `campaign-${v}`,    label: `Campaign: ${v}`,    onRemove: () => setCampaignFilters((p)   => p.filter((x) => x !== v)) }));
+    campaignFilters.forEach((v)   => chips.push({ key: `campaign-${v}`,    label: `Campaign: ${v}`,    onRemove: () => setCampaignFilters((p)   => p.filter((x) => x !== v)) }));
     courseFilters.forEach((v)     => chips.push({ key: `course-${v}`,      label: `Course: ${v}`,      onRemove: () => setCourseFilters((p)     => p.filter((x) => x !== v)) }));
     collegeFilters.forEach((v)    => chips.push({ key: `college-${v}`,     label: `College: ${v}`,     onRemove: () => setCollegeFilters((p)    => p.filter((x) => x !== v)) }));
     feedbackFilter.forEach((v) => {
@@ -1015,7 +1012,7 @@ export default function CounsellingTLPage() {
       });
     });
     return chips;
-  }, [showLeadSource, assignmentFilter, cityFilters, stateFilters, campaignFilters, courseFilters, collegeFilters, feedbackFilter, feedbackOptions, dateFrom, dateTo, updatedFrom, updatedTo, assignedFrom, assignedTo, attemptsOp, attemptsValue, agentFilters, agents]);
+  }, [assignmentFilter, cityFilters, stateFilters, campaignFilters, courseFilters, collegeFilters, feedbackFilter, feedbackOptions, dateFrom, dateTo, updatedFrom, updatedTo, assignedFrom, assignedTo, attemptsOp, attemptsValue, agentFilters, agents]);
 
   function clearAllFilters() {
     setAssignmentFilter('all');
@@ -1326,7 +1323,7 @@ export default function CounsellingTLPage() {
                   <MultiSelectFilter placeholder="All Colleges" options={filterOptions?.colleges ?? []} selected={collegeFilters} onChange={setCollegeFilters} />
                 </div>
               )}
-              {showLeadSource && selectedFilters.includes('campaign') && (
+              {selectedFilters.includes('campaign') && (
                 <div className="flex flex-col gap-1">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Lead Source</span>
                   <MultiSelectFilter placeholder="All Campaigns" options={filterOptions?.campaigns ?? []} selected={campaignFilters} onChange={setCampaignFilters} />
@@ -1481,7 +1478,7 @@ export default function CounsellingTLPage() {
                     <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap">City</th>
                     <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap">Course</th>
                     <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap">College</th>
-                    {showLeadSource && <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap">Lead Source</th>}
+                    <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap">Lead Source</th>
                     <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap min-w-[190px]">Assigned To</th>
                     <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap">Calls</th>
                     <th className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap">Added</th>
@@ -1493,7 +1490,7 @@ export default function CounsellingTLPage() {
                   {canAssign && allPageSelected && totalCount > leads.length && (
                     <tr>
                       <td
-                        colSpan={(canAssign ? 12 : 10) - (showLeadSource ? 0 : 1)}
+                        colSpan={canAssign ? 12 : 10}
                         className="border-b border-primary/20 bg-primary/5 py-2 text-center text-xs"
                       >
                         {allFilteredSelected ? (
@@ -1556,7 +1553,7 @@ export default function CounsellingTLPage() {
                         <td className="px-4 py-3 text-sm whitespace-nowrap">{lead.city ?? '—'}</td>
                         <td className="px-4 py-3 text-sm whitespace-nowrap max-w-[200px] truncate">{lead.course ?? '—'}</td>
                         <td className="px-4 py-3 text-sm whitespace-nowrap max-w-[220px] truncate" title={lead.college ?? undefined}>{lead.college ?? '—'}</td>
-                        {showLeadSource && <td className="px-4 py-3 text-sm whitespace-nowrap max-w-[200px] truncate">{lead.campaign ?? '—'}</td>}
+                        <td className="px-4 py-3 text-sm whitespace-nowrap max-w-[200px] truncate">{lead.campaign ?? '—'}</td>
                         <td className="px-4 py-3 max-w-[210px]">
                           <AssigneeCell name={lead.assignedTo?.name ?? null} />
                         </td>
@@ -1596,7 +1593,7 @@ export default function CounsellingTLPage() {
                   {leads.length === 0 && (
                     <tr>
                       <td
-                        colSpan={(canAssign ? 12 : 10) - (showLeadSource ? 0 : 1)}
+                        colSpan={canAssign ? 12 : 10}
                         className="py-12 text-center text-muted-foreground"
                       >
                         No approved leads match your filters.
@@ -1934,9 +1931,7 @@ export default function CounsellingTLPage() {
           </DialogHeader>
 
           <div className="py-2 space-y-5 max-h-[60vh] overflow-y-auto pr-1">
-            {FILTER_GROUPS.map(({ group, filters: allFilters }) => {
-              const filters = allFilters.filter((f) => f.key !== 'campaign' || showLeadSource);
-              if (filters.length === 0) return null;
+            {FILTER_GROUPS.map(({ group, filters }) => {
               const allChecked = filters.every((f) => dialogFilters.includes(f.key));
               return (
                 <div key={group}>

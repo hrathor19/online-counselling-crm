@@ -1,5 +1,4 @@
 import { NextResponse } from 'next/server';
-import { canSeeLeadSource } from '@/lib/lead-source-visibility';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
@@ -108,11 +107,7 @@ export async function GET() {
 
   try {
     const payload = await getFilterOptions(loadFilterOptions);
-    // The cache is shared by every role, so the Lead Source list is removed
-    // per reader here rather than from the cached copy.
-    return NextResponse.json(
-      canSeeLeadSource(session.user.role) ? payload : { ...(payload as object), campaigns: [] },
-    );
+    return NextResponse.json(payload);
   } catch (error) {
     console.error('[leads/filter-options GET]', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
