@@ -342,6 +342,8 @@ model User {
   // Activity log
   activityLogs ActivityLog[]
 
+  preferences UserPreference[]
+
   // Announcements authored by this user (SA)
   announcements Announcement[]
 
@@ -454,6 +456,20 @@ model OperationsGroup {
   createdBy   User   @relation("GroupCreator", fields: [createdById], references: [id])
 
   members User[] @relation("GroupMembers")
+}
+
+/// Per-user UI settings that should follow the person to any device, such as
+/// the order of the All Leads columns. One row per (user, key); `value` is the
+/// setting's JSON, validated by the API for each known key.
+model UserPreference {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  key       String
+  value     Json
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, key])
 }
 
 model Permission {

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useRef, useEffect } from 'react';
+import { Fragment, useState, useMemo, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useQuery } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
@@ -8,7 +8,7 @@ import { useSearchParams } from 'next/navigation';
 import { usePermissions } from '@/lib/usePermissions';
 import {
   Search, SlidersHorizontal, X, ChevronDown, Check, Minus, Download, Loader2, ListFilter,
-  ArrowUp, ArrowDown, ChevronsUpDown,
+  ArrowUp, ArrowDown, ChevronsUpDown, GripVertical, Columns3, RotateCcw, ChevronLeft, ChevronRight,
 } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { LeadDetailDrawer } from '@/components/leads/lead-detail-drawer';
@@ -20,6 +20,7 @@ import { joinCsvFilterValues, parseCsvFilterValues } from '@/lib/csv-filter-valu
 import { computeProfilingScore, profilingScoreTone } from '@/lib/lead-profiling';
 import { feedbackCategoryTone } from '@/lib/feedback-category-colors';
 import { useToast } from '@/components/ui/use-toast';
+import { useColumnOrder } from '@/lib/use-column-order';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -227,6 +228,192 @@ function SkeletonRows() {
   );
 }
 
+// ─── Columns ──────────────────────────────────────────────────────────────────
+
+/**
+ * The columns after the three pinned ones (checkbox, Sr No., Name), in their
+ * default order. Each user can drag these into their own order, which is saved
+ * to their account (see useColumnOrder). The pinned columns stay put: they are
+ * what tells a reader which lead a row belongs to while the rest scroll.
+ *
+ * `id` is what gets saved, so it must never be renamed; a new column only
+ * needs adding here and existing saved orders pick it up automatically.
+ */
+interface CellCtx {
+  fmtDate: (d: string) => string;
+  latestFeedback: string | undefined;
+  profilingPct: number;
+  profilingTone: ReturnType<typeof profilingScoreTone>;
+}
+interface ColumnDef {
+  id: string;
+  label: string;
+  /** Server sort key; columns without one are not sortable. */
+  sortKey?: string;
+  minW: string;
+  cell: (lead: Lead, ctx: CellCtx) => React.ReactNode;
+}
+
+const MUTED_CELL = 'px-3 py-2.5 whitespace-nowrap text-xs text-muted-foreground';
+
+const COLUMNS: ColumnDef[] = [
+  { id: 'email', label: 'Email', sortKey: 'email', minW: 'min-w-[190px]',
+    cell: (l) => <td className={MUTED_CELL}>{l.email}</td> },
+  { id: 'phone', label: 'Phone', sortKey: 'phone', minW: 'min-w-[130px]',
+    cell: (l) => <td className="px-3 py-2.5 whitespace-nowrap text-[#e90000] dark:text-white font-medium text-sm">{l.phone}</td> },
+  { id: 'city', label: 'City', sortKey: 'city', minW: 'min-w-[90px]',
+    cell: (l) => <td className={MUTED_CELL}>{l.city || '—'}</td> },
+  { id: 'state', label: 'State', sortKey: 'state', minW: 'min-w-[90px]',
+    cell: (l) => <td className={MUTED_CELL}>{l.state || '—'}</td> },
+  // Latest interest, with a count of the earlier ones. A student who enquired
+  // about two colleges is one lead; the full list is in the drawer.
+  { id: 'course', label: 'Course', sortKey: 'course', minW: 'min-w-[110px]',
+    cell: (l) => (
+      <td className={MUTED_CELL}>
+        {l.course || '—'}
+        <PriorInterests interests={l.interests} field="course" />
+      </td>
+    ) },
+  { id: 'college', label: 'College', sortKey: 'college', minW: 'min-w-[160px]',
+    cell: (l) => (
+      <td className={MUTED_CELL}>
+        {l.college || '—'}
+        <PriorInterests interests={l.interests} field="college" />
+      </td>
+    ) },
+  { id: 'agent', label: 'Agent', sortKey: 'agent', minW: 'min-w-[140px]',
+    cell: (l) => (
+      <td className="px-3 py-2.5 whitespace-nowrap text-xs">
+        {l.assignedTo
+          ? <span className="font-medium text-foreground">{l.assignedTo.name}</span>
+          : <span className="text-muted-foreground">Unassigned</span>}
+      </td>
+    ) },
+  // Feedback and Profile % are not sortable: the first is the latest row of a
+  // relation, the second is computed in the browser from the lead's profile.
+  // Neither exists as a column the database could order by.
+  { id: 'feedback', label: 'Feedback', minW: 'min-w-[160px]',
+    cell: (_l, { latestFeedback }) => (
+      <td className="px-3 py-2.5 whitespace-nowrap">
+        {latestFeedback
+          ? <span className="inline-flex items-center rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-[10px] font-semibold text-primary">
+              {latestFeedback}
+            </span>
+          : <span className="inline-flex items-center rounded-full border border-border/50 bg-muted/40 px-2.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+              Fresh
+            </span>}
+      </td>
+    ) },
+  { id: 'profile', label: 'Profile %', minW: 'min-w-[130px]',
+    cell: (_l, { profilingPct, profilingTone }) => (
+      <td className="px-3 py-2.5 whitespace-nowrap">
+        <div className="flex items-center gap-2">
+          <div className="h-1.5 w-12 overflow-hidden rounded-full bg-muted shrink-0">
+            <div
+              className={cn('h-full rounded-full transition-all duration-500 ease-premium', profilingTone.bar)}
+              style={{ width: `${profilingPct}%` }}
+            />
+          </div>
+          <span className={cn('text-[11px] font-bold tabular-nums', profilingTone.text)}>
+            {profilingPct}%
+          </span>
+        </div>
+      </td>
+    ) },
+  { id: 'leadSource', label: 'Lead Source', sortKey: 'campaign', minW: 'min-w-[130px]',
+    cell: (l) => <td className={MUTED_CELL}>{l.campaign || '—'}</td> },
+  // assignedAt is rewritten by every handover, so this is the most recent one,
+  // not the first. Dashes when the lead has never been assigned.
+  { id: 'assignedAt', label: 'Assign/Reassign Date', sortKey: 'assignedAt', minW: 'min-w-[150px]',
+    cell: (l, { fmtDate }) => <td className={MUTED_CELL}>{l.assignedAt ? fmtDate(l.assignedAt) : '—'}</td> },
+  { id: 'updatedAt', label: 'Updated At', sortKey: 'updatedAt', minW: 'min-w-[130px]',
+    cell: (l, { fmtDate }) => <td className={MUTED_CELL}>{fmtDate(l.updatedAt)}</td> },
+  { id: 'uploadedAt', label: 'Uploaded At', sortKey: 'uploadedAt', minW: 'min-w-[130px]',
+    cell: (l, { fmtDate }) => <td className={MUTED_CELL}>{l.uploadedAt ? fmtDate(l.uploadedAt) : '—'}</td> },
+];
+
+const COLUMN_BY_ID = new Map(COLUMNS.map((c) => [c.id, c]));
+const DEFAULT_COLUMN_ORDER = COLUMNS.map((c) => c.id);
+
+type DropSide = 'before' | 'after';
+
+/**
+ * A header cell that can be dragged to a new place among the movable columns,
+ * and sorts when clicked if the column is sortable.
+ *
+ * The drop position is decided by which half of the target the pointer is
+ * over, and shown as a bar on that edge, so the reader sees exactly where the
+ * column will land before letting go.
+ */
+function DraggableTh({
+  col, sortBy, sortDir, onSort, dragging, dropSide, onDragStart, onDragOverSide, onDrop, onDragEnd,
+}: {
+  col: ColumnDef;
+  sortBy: string | null;
+  sortDir: 'asc' | 'desc';
+  onSort: (key: string) => void;
+  dragging: boolean;
+  dropSide: DropSide | null;
+  onDragStart: () => void;
+  onDragOverSide: (side: DropSide) => void;
+  onDrop: (side: DropSide) => void;
+  onDragEnd: () => void;
+}) {
+  const sideOf = (e: React.DragEvent<HTMLTableCellElement>): DropSide => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return e.clientX < r.left + r.width / 2 ? 'before' : 'after';
+  };
+  const active = !!col.sortKey && sortBy === col.sortKey;
+  return (
+    <th
+      draggable
+      onDragStart={(e) => {
+        e.dataTransfer.effectAllowed = 'move';
+        // Firefox will not start a drag without some data set.
+        e.dataTransfer.setData('text/plain', col.id);
+        onDragStart();
+      }}
+      onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; onDragOverSide(sideOf(e)); }}
+      onDrop={(e) => { e.preventDefault(); onDrop(sideOf(e)); }}
+      onDragEnd={onDragEnd}
+      title="Drag to move this column"
+      aria-sort={active ? (sortDir === 'asc' ? 'ascending' : 'descending') : undefined}
+      className={cn(
+        'group/col relative cursor-grab select-none whitespace-nowrap px-3 py-2.5 text-left text-[10px] font-bold uppercase tracking-wider text-muted-foreground transition-opacity active:cursor-grabbing',
+        col.minW,
+        dragging && 'opacity-40',
+      )}
+    >
+      {dropSide && (
+        <span
+          aria-hidden
+          className={cn('pointer-events-none absolute inset-y-1 w-0.5 rounded-full bg-primary', dropSide === 'before' ? 'left-0' : 'right-0')}
+        />
+      )}
+      <div className="flex items-center gap-1">
+        <GripVertical className="-ml-2 h-3 w-3 shrink-0 opacity-0 transition-opacity group-hover/col:opacity-50" />
+        {col.sortKey ? (
+          <button
+            type="button"
+            onClick={() => onSort(col.sortKey!)}
+            className={cn(
+              'group/sort -mx-1 flex flex-1 items-center gap-1 rounded px-1 py-0.5 text-left uppercase tracking-wider transition-colors hover:text-foreground',
+              active && 'text-primary',
+            )}
+          >
+            {col.label}
+            {active
+              ? (sortDir === 'asc' ? <ArrowUp className="h-3 w-3 shrink-0" /> : <ArrowDown className="h-3 w-3 shrink-0" />)
+              : <ChevronsUpDown className="h-3 w-3 shrink-0 opacity-0 transition-opacity group-hover/sort:opacity-50" />}
+          </button>
+        ) : (
+          <span>{col.label}</span>
+        )}
+      </div>
+    </th>
+  );
+}
+
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function AllLeadsPage() {
@@ -280,6 +467,22 @@ export default function AllLeadsPage() {
   /** Which column the table is sorted by; null leaves the server's default. */
   const [sortBy,  setSortBy]  = useState<string | null>(null);
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+
+  /** The user's own column order, saved to their account. */
+  const columnOrder = useColumnOrder(
+    'all-leads-columns',
+    DEFAULT_COLUMN_ORDER,
+    session?.user?.id,
+    () => toast({ title: 'Could not save column order', description: 'It will be kept on this browser only.', variant: 'destructive' }),
+  );
+  const orderedColumns = useMemo(
+    () => columnOrder.order.map((id) => COLUMN_BY_ID.get(id)!).filter(Boolean),
+    [columnOrder.order],
+  );
+  const [dragColId, setDragColId] = useState<string | null>(null);
+  const [dropAt, setDropAt] = useState<{ id: string; side: DropSide } | null>(null);
+  const [columnsDialogOpen, setColumnsDialogOpen] = useState(false);
+  const endColumnDrag = () => { setDragColId(null); setDropAt(null); };
 
   /**
    * Where the second and third pinned columns start, in pixels.
@@ -835,6 +1038,19 @@ export default function AllLeadsPage() {
               Updating…
             </span>
           )}
+          <button
+            onClick={() => setColumnsDialogOpen(true)}
+            className={cn(
+              'h-8 px-3 flex items-center gap-1.5 text-xs rounded-md border transition-colors',
+              columnOrder.isCustom
+                ? 'border-primary/40 bg-primary/5 text-primary hover:border-primary/60'
+                : 'border-input text-muted-foreground hover:text-foreground hover:border-primary/50',
+            )}
+            title="Arrange columns — or drag any column heading"
+          >
+            <Columns3 className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Columns</span>
+          </button>
           {canDownload && (
             <button
               onClick={handleDownload}
@@ -976,10 +1192,10 @@ export default function AllLeadsPage() {
           />
         </div>
 
-        <MultiSelectFilter placeholder="All Cities"   options={cityOptions}    selected={cities}   onChange={(v) => filterChange(() => setCities(v))}   loading={optsLoading} />
-        <MultiSelectFilter placeholder="All States"   options={stateOptions}   selected={states}   onChange={(v) => filterChange(() => setStates(v))}   loading={optsLoading} />
-        <MultiSelectFilter placeholder="All Courses"  options={courseOptions}  selected={courses}  onChange={(v) => filterChange(() => setCourses(v))}  loading={optsLoading} />
-        <MultiSelectFilter placeholder="All Colleges" options={collegeOptions} selected={colleges} onChange={(v) => filterChange(() => setColleges(v))} loading={optsLoading} />
+        <MultiSelectFilter placeholder="All Cities"   options={cityOptions}    selected={cities}   onChange={(v) => filterChange(() => setCities(v))}   loading={optsLoading} selectAll />
+        <MultiSelectFilter placeholder="All States"   options={stateOptions}   selected={states}   onChange={(v) => filterChange(() => setStates(v))}   loading={optsLoading} selectAll />
+        <MultiSelectFilter placeholder="All Courses"  options={courseOptions}  selected={courses}  onChange={(v) => filterChange(() => setCourses(v))}  loading={optsLoading} selectAll />
+        <MultiSelectFilter placeholder="All Colleges" options={collegeOptions} selected={colleges} onChange={(v) => filterChange(() => setColleges(v))} loading={optsLoading} selectAll />
 
         {/* Advanced filters dialog trigger */}
         <button onClick={openFilterDialog}
@@ -1014,7 +1230,7 @@ export default function AllLeadsPage() {
             <div className="flex flex-col gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Last Feedback</span>
               {/* Shares selectedOptIds with the feedback capsules above, so selecting here also lights up the matching capsule and vice-versa. */}
-              <MultiSelectFilter placeholder="All Feedback" options={feedbackFilterOptions} selected={selectedOptIds} onChange={(v) => applyFeedbackSelection(selectedCategoryIds, v)} loading={optsLoading} />
+              <MultiSelectFilter placeholder="All Feedback" options={feedbackFilterOptions} selected={selectedOptIds} onChange={(v) => applyFeedbackSelection(selectedCategoryIds, v)} loading={optsLoading} selectAll />
             </div>
           )}
           {activeFilters.includes('attempts') && (
@@ -1032,7 +1248,7 @@ export default function AllLeadsPage() {
           {activeFilters.includes('campaign') && (
             <div className="flex flex-col gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Lead Source</span>
-              <MultiSelectFilter placeholder="All Campaigns" options={campaignOptions} selected={campaigns} onChange={(v) => filterChange(() => setCampaigns(v))} loading={optsLoading} />
+              <MultiSelectFilter placeholder="All Campaigns" options={campaignOptions} selected={campaigns} onChange={(v) => filterChange(() => setCampaigns(v))} loading={optsLoading} selectAll />
             </div>
           )}
           {activeFilters.includes('workType') && (
@@ -1052,13 +1268,13 @@ export default function AllLeadsPage() {
           {activeFilters.includes('tl') && showTlFilter && (
             <div className="flex flex-col gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Counselling TL</span>
-              <MultiSelectFilter placeholder="All TLs" options={tlOptions} selected={tlIds} onChange={(v) => filterChange(() => setTlIds(v))} />
+              <MultiSelectFilter placeholder="All TLs" options={tlOptions} selected={tlIds} onChange={(v) => filterChange(() => setTlIds(v))} selectAll />
             </div>
           )}
           {activeFilters.includes('agent') && showAgentFilter && (
             <div className="flex flex-col gap-1">
               <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Counselling Agent</span>
-              <MultiSelectFilter placeholder="All Agents" options={agentOptions} selected={agentIds} onChange={(v) => filterChange(() => setAgentIds(v))} />
+              <MultiSelectFilter placeholder="All Agents" options={agentOptions} selected={agentIds} onChange={(v) => filterChange(() => setAgentIds(v))} selectAll />
             </div>
           )}
           {activeFilters.includes('updatedAt') && (
@@ -1131,23 +1347,27 @@ export default function AllLeadsPage() {
                 style={{ left: pinLeft.name }}
                 className="sticky z-30 min-w-[180px] border-r border-border/60 bg-muted"
               />
-              <SortableTh label="Email"   sortKey="email"   sortBy={sortBy} sortDir={sortDir} onSort={onSort} className="min-w-[190px]" />
-              <SortableTh label="Phone"   sortKey="phone"   sortBy={sortBy} sortDir={sortDir} onSort={onSort} className="min-w-[130px]" />
-              <SortableTh label="City"    sortKey="city"    sortBy={sortBy} sortDir={sortDir} onSort={onSort} className="min-w-[90px]" />
-              <SortableTh label="State"   sortKey="state"   sortBy={sortBy} sortDir={sortDir} onSort={onSort} className="min-w-[90px]" />
-              <SortableTh label="Course"  sortKey="course"  sortBy={sortBy} sortDir={sortDir} onSort={onSort} className="min-w-[110px]" />
-              <SortableTh label="College" sortKey="college" sortBy={sortBy} sortDir={sortDir} onSort={onSort} className="min-w-[160px]" />
-              <SortableTh label="Agent"   sortKey="agent"   sortBy={sortBy} sortDir={sortDir} onSort={onSort} className="min-w-[140px]" />
-              {/* Feedback and Profile % are not sortable: the first is the
-                  latest row of a relation, the second is computed in the
-                  browser from the lead's profile. Neither exists as a column
-                  the database could order by. */}
-              <th className="whitespace-nowrap px-3 py-2.5 text-left text-[10px] font-bold uppercase tracking-wider text-muted-foreground min-w-[160px]">Feedback</th>
-              <th className="whitespace-nowrap px-3 py-2.5 text-left text-[10px] font-bold uppercase tracking-wider text-muted-foreground min-w-[130px]">Profile %</th>
-              <SortableTh label="Lead Source"          sortKey="campaign"   sortBy={sortBy} sortDir={sortDir} onSort={onSort} className="min-w-[130px]" />
-              <SortableTh label="Assign/Reassign Date" sortKey="assignedAt" sortBy={sortBy} sortDir={sortDir} onSort={onSort} className="min-w-[150px]" />
-              <SortableTh label="Updated At"           sortKey="updatedAt"  sortBy={sortBy} sortDir={sortDir} onSort={onSort} className="min-w-[130px]" />
-              <SortableTh label="Uploaded At"          sortKey="uploadedAt" sortBy={sortBy} sortDir={sortDir} onSort={onSort} className="min-w-[130px]" />
+              {orderedColumns.map((col) => (
+                <DraggableTh
+                  key={col.id}
+                  col={col}
+                  sortBy={sortBy}
+                  sortDir={sortDir}
+                  onSort={onSort}
+                  dragging={dragColId === col.id}
+                  dropSide={dragColId && dragColId !== col.id && dropAt?.id === col.id ? dropAt.side : null}
+                  onDragStart={() => setDragColId(col.id)}
+                  onDragOverSide={(side) => {
+                    if (!dragColId) return;
+                    setDropAt((prev) => (prev?.id === col.id && prev.side === side ? prev : { id: col.id, side }));
+                  }}
+                  onDrop={(side) => {
+                    if (dragColId) columnOrder.moveTo(dragColId, col.id, side);
+                    endColumnDrag();
+                  }}
+                  onDragEnd={endColumnDrag}
+                />
+              ))}
             </tr>
           </thead>
           <tbody>
@@ -1209,73 +1429,17 @@ export default function AllLeadsPage() {
                       >
                         {lead.name}
                       </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap text-xs text-muted-foreground">{lead.email}</td>
-                      <td className="px-3 py-2.5 whitespace-nowrap text-[#e90000] dark:text-white font-medium text-sm">{lead.phone}</td>
-                      <td className="px-3 py-2.5 whitespace-nowrap text-xs text-muted-foreground">{lead.city || '—'}</td>
-                      <td className="px-3 py-2.5 whitespace-nowrap text-xs text-muted-foreground">{lead.state || '—'}</td>
-                      {/* Latest interest, with a count of the earlier ones.
-                          A student who enquired about two colleges is one
-                          lead; the full list is in the drawer. */}
-                      <td className="px-3 py-2.5 whitespace-nowrap text-xs text-muted-foreground">
-                        {lead.course || '—'}
-                        <PriorInterests interests={lead.interests} field="course" />
-                      </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap text-xs text-muted-foreground">
-                        {lead.college || '—'}
-                        <PriorInterests interests={lead.interests} field="college" />
-                      </td>
-                      {/* Agent */}
-                      <td className="px-3 py-2.5 whitespace-nowrap text-xs">
-                        {lead.assignedTo
-                          ? <span className="font-medium text-foreground">{lead.assignedTo.name}</span>
-                          : <span className="text-muted-foreground">Unassigned</span>}
-                      </td>
-
-                      {/* Feedback — moved here from bottom */}
-                      <td className="px-3 py-2.5 whitespace-nowrap">
-                        {latestFeedback
-                          ? <span className="inline-flex items-center rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-[10px] font-semibold text-primary">
-                              {latestFeedback}
-                            </span>
-                          : <span className="inline-flex items-center rounded-full border border-border/50 bg-muted/40 px-2.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                              Fresh
-                            </span>}
-                      </td>
-
-                      {/* Profile completeness */}
-                      <td className="px-3 py-2.5 whitespace-nowrap">
-                        <div className="flex items-center gap-2">
-                          <div className="h-1.5 w-12 overflow-hidden rounded-full bg-muted shrink-0">
-                            <div
-                              className={cn('h-full rounded-full transition-all duration-500 ease-premium', profilingTone.bar)}
-                              style={{ width: `${profilingPct}%` }}
-                            />
-                          </div>
-                          <span className={cn('text-[11px] font-bold tabular-nums', profilingTone.text)}>
-                            {profilingPct}%
-                          </span>
-                        </div>
-                      </td>
-
-                      <td className="px-3 py-2.5 whitespace-nowrap text-xs text-muted-foreground">{lead.campaign || '—'}</td>
-
-                      {/* Assign/Reassign date — assignedAt is rewritten by every
-                          handover, so this is the most recent one, not the
-                          first. Dashes when the lead has never been assigned,
-                          which is also why it matches no date range. */}
-                      <td className="px-3 py-2.5 whitespace-nowrap text-xs text-muted-foreground">
-                        {lead.assignedAt ? fmtDate(lead.assignedAt) : '—'}
-                      </td>
-
-
-                      <td className="px-3 py-2.5 whitespace-nowrap text-xs text-muted-foreground">{fmtDate(lead.updatedAt)}</td>
-                      <td className="px-3 py-2.5 whitespace-nowrap text-xs text-muted-foreground">{lead.uploadedAt ? fmtDate(lead.uploadedAt) : '—'}</td>
+                      {orderedColumns.map((col) => (
+                        <Fragment key={col.id}>
+                          {col.cell(lead, { fmtDate, latestFeedback, profilingPct, profilingTone })}
+                        </Fragment>
+                      ))}
                     </motion.tr>
                   );
                 })}
                 {leads.length === 0 && (
                   <tr>
-                    <td colSpan={16} className="px-3 py-16 text-center text-muted-foreground text-sm">
+                    <td colSpan={3 + orderedColumns.length} className="px-3 py-16 text-center text-muted-foreground text-sm">
                       No leads found matching the current filters.
                     </td>
                   </tr>
@@ -1303,6 +1467,103 @@ export default function AllLeadsPage() {
       {selectedLeadId && (
         <LeadDetailDrawer leadId={selectedLeadId} onClose={() => setSelectedLeadId(null)} canSubmitFeedback={canSubmitFeedback} />
       )}
+
+      {/* ── Arrange columns dialog ───────────────────────────────────────────── */}
+      <Dialog open={columnsDialogOpen} onOpenChange={(o) => { setColumnsDialogOpen(o); if (!o) endColumnDrag(); }}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Columns3 className="h-4 w-4" />
+              Arrange Columns
+            </DialogTitle>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Drag a row or use the arrows. Your order is saved to your account and used on every device.
+              Name stays pinned on the left.
+            </p>
+          </DialogHeader>
+
+          <ol className="max-h-[55vh] space-y-1 overflow-y-auto py-1 pr-1">
+            {orderedColumns.map((col, i) => {
+              const showDrop = dragColId && dragColId !== col.id && dropAt?.id === col.id ? dropAt.side : null;
+              return (
+                <li
+                  key={col.id}
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', col.id);
+                    setDragColId(col.id);
+                  }}
+                  onDragOver={(e) => {
+                    if (!dragColId) return;
+                    e.preventDefault();
+                    const r = e.currentTarget.getBoundingClientRect();
+                    const side: DropSide = e.clientY < r.top + r.height / 2 ? 'before' : 'after';
+                    setDropAt((prev) => (prev?.id === col.id && prev.side === side ? prev : { id: col.id, side }));
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const r = e.currentTarget.getBoundingClientRect();
+                    const side: DropSide = e.clientY < r.top + r.height / 2 ? 'before' : 'after';
+                    if (dragColId) columnOrder.moveTo(dragColId, col.id, side);
+                    endColumnDrag();
+                  }}
+                  onDragEnd={endColumnDrag}
+                  className={cn(
+                    'relative flex cursor-grab select-none items-center gap-2 rounded-md border border-input bg-background px-2 py-1.5 text-sm transition-opacity active:cursor-grabbing',
+                    dragColId === col.id && 'opacity-40',
+                  )}
+                >
+                  {showDrop && (
+                    <span
+                      aria-hidden
+                      className={cn('pointer-events-none absolute inset-x-1 h-0.5 rounded-full bg-primary', showDrop === 'before' ? '-top-1' : '-bottom-1')}
+                    />
+                  )}
+                  <GripVertical className="h-4 w-4 shrink-0 text-muted-foreground" />
+                  <span className="w-5 shrink-0 text-xs tabular-nums text-muted-foreground">{i + 1}</span>
+                  <span className="flex-1 truncate">{col.label}</span>
+                  <button
+                    type="button"
+                    onClick={() => columnOrder.moveBy(col.id, -1)}
+                    disabled={i === 0}
+                    aria-label={`Move ${col.label} left`}
+                    className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-30"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => columnOrder.moveBy(col.id, 1)}
+                    disabled={i === orderedColumns.length - 1}
+                    aria-label={`Move ${col.label} right`}
+                    className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-30"
+                  >
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+
+          <DialogFooter className="gap-2 pt-2 sm:justify-between">
+            <button
+              onClick={() => { columnOrder.reset(); toast({ title: 'Columns reset to the default order' }); }}
+              disabled={!columnOrder.isCustom}
+              className="flex h-8 items-center gap-1.5 rounded-md border border-input px-3 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Reset to default
+            </button>
+            <button
+              onClick={() => setColumnsDialogOpen(false)}
+              className="h-8 rounded-md bg-primary px-4 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+            >
+              Done
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* ── Advanced filter picker dialog ────────────────────────────────────── */}
       <Dialog open={filterDialogOpen} onOpenChange={setFilterDialogOpen}>

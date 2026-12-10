@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
-import { BarChart3, Loader2, Download, Users, Info, GraduationCap, Building2, AlertTriangle } from 'lucide-react';
+import { BarChart3, Loader2, Download, Users, Info, GraduationCap, Building2, AlertTriangle, Megaphone } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { MultiSelectFilter } from '@/components/shared/multi-select-filter';
 import { cn } from '@/lib/utils';
@@ -46,6 +46,13 @@ interface ReportResponse {
       dialed: number; connected: number; notConnected: number;
       connectedPct: number | null; outcomes: Record<string, number>;
     };
+  };
+  sourceBreakdown: {
+    label: string;
+    sources: string[];
+    rows: { feedback: string; category: string | null; counts: Record<string, number>; total: number }[];
+    sourceTotals: Record<string, number>;
+    grandTotal: number;
   };
   benchmarking: { kpi: string; unit: string; period: string; target: number; actual: number | null; pct: number | null }[];
   choices: { agents: { id: string; name: string; employeeCode: string | null }[]; tls: { id: string; name: string }[] };
@@ -217,6 +224,47 @@ export default function ReportsPage() {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `college_wise_${cb.label.replace(/\W+/g, '_')}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+
+  // Which sources the Source wise table shows; null means all of them. Filtered
+  // here rather than on the server — every source's counts are already in the
+  // response, so changing the selection is instant.
+  const [sourceCols, setSourceCols] = useState<string[] | null>(null);
+  const sourceView = useMemo(() => {
+    const sb = data?.sourceBreakdown;
+    if (!sb) return { sources: [] as string[], rows: [] as ReportResponse['sourceBreakdown']['rows'], sourceTotals: {} as Record<string, number>, grandTotal: 0 };
+    // Keep only picks that still exist in this window, in the table's A–Z order.
+    const picked = sourceCols ? new Set(sourceCols) : null;
+    const sources = picked ? sb.sources.filter((src) => picked.has(src)) : sb.sources;
+    const rows = sb.rows
+      .map((r) => ({ ...r, total: sources.reduce((n, src) => n + (r.counts[src] ?? 0), 0) }))
+      // A feedback none of the chosen sources has is dropped, as a pivot would.
+      .filter((r) => r.total > 0);
+    const sourceTotals = Object.fromEntries(sources.map((src) => [src, sb.sourceTotals[src] ?? 0]));
+    return { sources, rows, sourceTotals, grandTotal: rows.reduce((n, r) => n + r.total, 0) };
+  }, [data?.sourceBreakdown, sourceCols]);
+  const filteringSources = !!sourceCols && sourceView.sources.length < (data?.sourceBreakdown.sources.length ?? 0);
+
+  /**
+   * The pivot exactly as it is on screen: feedback down the side, one column per
+   * source, Grand Total column and row. Empty cells stay empty, as in the
+   * spreadsheet pivot this mirrors.
+   */
+  function exportSourceCsv() {
+    if (!data) return;
+    const sb = { ...sourceView, label: data.sourceBreakdown.label };
+    const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const lines = [
+      ['Master Feedback', ...sb.sources, 'Grand Total'],
+      ...sb.rows.map((r) => [r.feedback, ...sb.sources.map((src) => r.counts[src] || ''), r.total]),
+      ['Grand Total', ...sb.sources.map((src) => sb.sourceTotals[src] ?? 0), sb.grandTotal],
+    ].map((cells) => cells.map(esc).join(','));
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `source_wise_${sb.label.replace(/\W+/g, '_')}.csv`;
     a.click();
     URL.revokeObjectURL(a.href);
   }
@@ -582,6 +630,117 @@ export default function ReportsPage() {
                 properly.
               </p>
             )}
+          </section>
+
+          {/* ── Source-wise ────────────────────────────────────────────── */}
+          <section className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold">
+                Source wise{' '}
+                <span className="font-normal text-muted-foreground">
+                  — the same leads, by latest feedback and Lead Source
+                </span>
+              </h2>
+              <div className="flex items-center gap-2">
+                <MultiSelectFilter
+                  placeholder="All sources"
+                  options={data.sourceBreakdown.sources.map((src) => ({ value: src, label: src }))}
+                  selected={sourceCols ?? []}
+                  // Empty means "all sources" rather than an empty table.
+                  onChange={(v) => setSourceCols(v.length ? v : null)}
+                  selectAll
+                  triggerClassName="h-8 w-full sm:w-auto sm:min-w-[170px] sm:max-w-[260px]"
+                />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={exportSourceCsv}
+                  disabled={sourceView.rows.length === 0}
+                  title={filteringSources ? `Download the ${sourceView.sources.length} selected source(s)` : 'Download all sources'}
+                >
+                  <Download className="mr-2 h-3.5 w-3.5" /> Download
+                </Button>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto rounded-xl border border-border/60">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-border/60 bg-amber-500/15">
+                    {/* Pinned so the feedback name stays in view while many
+                        source columns scroll sideways. */}
+                    <th className="sticky left-0 z-10 bg-background px-3 py-2.5 text-left font-bold whitespace-nowrap">
+                      <span className="absolute inset-0 bg-amber-500/15" aria-hidden />
+                      <span className="relative">
+                        <Megaphone className="mr-1.5 inline h-3.5 w-3.5 align-text-bottom" />Master Feedback
+                      </span>
+                    </th>
+                    {sourceView.sources.map((src) => (
+                      <th key={src} className="px-3 py-2.5 text-center font-bold whitespace-nowrap">{src}</th>
+                    ))}
+                    <th className="border-l border-border/60 px-3 py-2.5 text-center font-bold whitespace-nowrap">Grand Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sourceView.rows.length === 0 ? (
+                    <tr>
+                      <td colSpan={2 + sourceView.sources.length} className="px-4 py-10 text-center text-muted-foreground">
+                        {data.sourceBreakdown.rows.length === 0
+                          ? 'No follow-ups were logged in this window.'
+                          : 'None of the selected sources has leads in this window.'}
+                      </td>
+                    </tr>
+                  ) : (
+                    sourceView.rows.map((r) => (
+                      <tr
+                        key={r.feedback}
+                        className={cn('border-b border-border/40 last:border-b-0', categoryTone(r.category))}
+                        title={r.category ? `${r.category} category` : 'No category set'}
+                      >
+                        <td className="sticky left-0 z-10 bg-background px-3 py-2 whitespace-nowrap font-medium">
+                          <span className={cn('absolute inset-0', categoryTone(r.category))} aria-hidden />
+                          <span className="relative">{r.feedback}</span>
+                        </td>
+                        {sourceView.sources.map((src) => (
+                          <td key={src} className="px-3 py-2 text-center tabular-nums">
+                            {r.counts[src] ? r.counts[src].toLocaleString('en-IN') : ''}
+                          </td>
+                        ))}
+                        <td className="border-l border-border/60 px-3 py-2 text-center font-semibold tabular-nums">
+                          {r.total.toLocaleString('en-IN')}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+                {sourceView.rows.length > 0 && (
+                  <tfoot>
+                    <tr className="border-t-2 border-border bg-amber-500/15 font-bold">
+                      <td className="sticky left-0 z-10 bg-background px-3 py-2.5">
+                        <span className="absolute inset-0 bg-amber-500/15" aria-hidden />
+                        <span className="relative">Grand Total</span>
+                      </td>
+                      {sourceView.sources.map((src) => (
+                        <td key={src} className="px-3 py-2.5 text-center tabular-nums">
+                          {(sourceView.sourceTotals[src] ?? 0).toLocaleString('en-IN')}
+                        </td>
+                      ))}
+                      <td className="border-l border-border/60 px-3 py-2.5 text-center tabular-nums">
+                        {sourceView.grandTotal.toLocaleString('en-IN')}
+                      </td>
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              <Info className="mr-1 inline h-3 w-3" />
+              The same leads as the Feedback summary, counted the same way: each lead once, under
+              its latest feedback in this window, in the column of its Lead Source. So the Grand
+              Total equals the summary&rsquo;s Total when every source is shown. Leads with no Lead
+              Source are under &ldquo;(No source)&rdquo;. Empty cells are zero. Pick sources to
+              narrow the table; Download saves exactly what is shown.
+            </p>
           </section>
 
           {/* ── Benchmarking: single agent only ────────────────────────── */}

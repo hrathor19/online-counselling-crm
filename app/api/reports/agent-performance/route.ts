@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { Prisma } from '@prisma/client';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { buildAgentReport, buildFeedbackBreakdown, buildCollegeBreakdown, summariseAgentRows, ReportRange } from '@/lib/reports';
+import { buildAgentReport, buildFeedbackBreakdown, buildCollegeBreakdown, buildSourceBreakdown, summariseAgentRows, ReportRange } from '@/lib/reports';
 import { KPI_PERIODS, computeKpiActual } from '@/lib/kpi';
 
 /**
@@ -118,9 +118,10 @@ export async function GET(req: NextRequest) {
 
     // Same scope and the same counting rule for both, so the college table's
     // Dialed column totals to exactly the feedback summary's Total.
-    const [feedbackBreakdown, collegeBreakdown] = await Promise.all([
+    const [feedbackBreakdown, collegeBreakdown, sourceBreakdown] = await Promise.all([
       buildFeedbackBreakdown(prisma, breakdownWhere, range as ReportRange, from, to, now),
       buildCollegeBreakdown(prisma, breakdownWhere, range as ReportRange, from, to, now),
+      buildSourceBreakdown(prisma, breakdownWhere, range as ReportRange, from, to, now),
     ]);
 
     // Benchmarking: the KPI targets are organisation-wide, so each agent is
@@ -186,6 +187,7 @@ export async function GET(req: NextRequest) {
       summary: summariseAgentRows(summarySource),
       feedbackBreakdown,
       collegeBreakdown,
+      sourceBreakdown,
       benchmarking,
       choices: { agents: agentChoices, tls: tlChoices },
     });

@@ -603,6 +603,110 @@ export async function buildCollegeBreakdown(
   };
 }
 
+// ─── Source-wise breakdown ───────────────────────────────────────────────────
+
+export interface SourceBreakdownRow {
+  feedback: string;
+  category: string | null;
+  /** Leads per source, keyed by source name. Absent keys are zero. */
+  counts: Record<string, number>;
+  total: number;
+}
+
+export interface SourceBreakdown {
+  label: string;
+  /** Column order: sources A–Z, with leads carrying no source last. */
+  sources: string[];
+  rows: SourceBreakdownRow[];
+  sourceTotals: Record<string, number>;
+  grandTotal: number;
+}
+
+/** Leads with no Lead Source still appear, so the Grand Total adds up. */
+const NO_SOURCE = '(No source)';
+
+/**
+ * The same book of work as the feedback summary, laid out as a pivot: one row
+ * per feedback, one column per Lead Source, leads counted in each cell.
+ *
+ * Identical counting rule to buildFeedbackBreakdown and buildCollegeBreakdown —
+ * one lead, once, under its latest follow-up in the window — so the Grand Total
+ * is exactly the feedback summary's Total, and each row total is that
+ * feedback's count there.
+ *
+ * Source names are trimmed: values from CSVs and partner APIs sometimes carry a
+ * trailing space or newline, which would otherwise split one source into two
+ * columns. Rows follow COLLEGE_OUTCOME_ORDER so this reads in the same sequence
+ * as the college table; only feedbacks that occurred are listed.
+ */
+export async function buildSourceBreakdown(
+  db: PrismaClient,
+  agentWhere: Prisma.UserWhereInput,
+  range: ReportRange,
+  from?: string | null,
+  to?: string | null,
+  now = new Date(),
+): Promise<SourceBreakdown> {
+  const window = reportRange(range, from, to, now);
+  const empty: SourceBreakdown = { label: window.label, sources: [], rows: [], sourceTotals: {}, grandTotal: 0 };
+
+  const agents = await db.user.findMany({ where: agentWhere, select: { id: true } });
+  const ids = agents.map((a) => a.id);
+  if (ids.length === 0) return empty;
+
+  const raw = await db.$queryRaw<
+    { source: string | null; feedback: string | null; category: string | null; leads: bigint }[]
+  >(Prisma.sql`
+    WITH latest AS (
+      SELECT DISTINCT ON (f."leadId") f."leadId", f."feedbackOptionId"
+      FROM ${FEEDBACK_HISTORY} f
+      WHERE f."agentId" IN (${Prisma.join(ids)})
+        ${window.from ? Prisma.sql`AND f."createdAt" >= ${toUtcSqlTimestamp(window.from)}::timestamp` : Prisma.empty}
+        ${window.to ? Prisma.sql`AND f."createdAt" <= ${toUtcSqlTimestamp(window.to)}::timestamp` : Prisma.empty}
+      ORDER BY f."leadId", f."createdAt" DESC
+    )
+    SELECT nullif(btrim(ld.campaign), '') AS source,
+           fo.label AS feedback,
+           fc.name  AS category,
+           count(*)::bigint AS leads
+    FROM latest l
+    JOIN "Lead" ld ON ld.id = l."leadId"
+    LEFT JOIN "FeedbackOption" fo ON fo.id = l."feedbackOptionId"
+    LEFT JOIN "FeedbackCategory" fc ON fc.id = fo."categoryId"
+    GROUP BY 1, 2, 3
+  `);
+  if (raw.length === 0) return empty;
+
+  const byFeedback = new Map<string, SourceBreakdownRow>();
+  const sourceTotals: Record<string, number> = {};
+  for (const r of raw) {
+    const source = r.source ?? NO_SOURCE;
+    const feedback = r.feedback ?? '(feedback option removed)';
+    const n = Number(r.leads);
+    let row = byFeedback.get(feedback);
+    if (!row) {
+      row = { feedback, category: r.category, counts: {}, total: 0 };
+      byFeedback.set(feedback, row);
+    }
+    row.counts[source] = (row.counts[source] ?? 0) + n;
+    row.total += n;
+    sourceTotals[source] = (sourceTotals[source] ?? 0) + n;
+  }
+
+  const order = outcomeColumns(new Map(Array.from(byFeedback.values()).map((r) => [r.feedback, r.total])));
+  const rows = order.map((f) => byFeedback.get(f)).filter((r): r is SourceBreakdownRow => !!r);
+  const sources = Object.keys(sourceTotals).sort((a, b) =>
+    a === NO_SOURCE ? 1 : b === NO_SOURCE ? -1 : a.localeCompare(b, undefined, { sensitivity: 'base' }));
+
+  return {
+    label: window.label,
+    sources,
+    rows,
+    sourceTotals,
+    grandTotal: rows.reduce((sum, r) => sum + r.total, 0),
+  };
+}
+
 
 /**
  * Active time a check-in must carry before it counts as a day at work on its

@@ -9,6 +9,99 @@ export interface MultiSelectOption {
   label: string;
 }
 
+/**
+ * Most values "Select all" will add in one click. Every selected value travels
+ * in the request URL, and the server rejects URLs much past 16 KB: 300 typical
+ * city or college names stay well under that. A longer list asks the reader to
+ * type and narrow it first, which is also what they almost always mean.
+ */
+export const SELECT_ALL_LIMIT = 300;
+
+/**
+ * The "Select all" row at the top of a multi-select dropdown.
+ *
+ * It acts on `targets`: the search results while something is typed, the
+ * whole list otherwise, so it never selects values the reader cannot see.
+ * Selecting adds to what is already selected (a pick made under another search
+ * survives); when every target is already on, the row clears just those.
+ * The box shows a tick when all targets are selected, a dash when some are.
+ */
+export function SelectAllRow({
+  targets, selected, onChange, searching, className, onClear, clearCount = 0,
+}: {
+  targets: string[];
+  selected: string[];
+  onChange: (v: string[]) => void;
+  searching: boolean;
+  className?: string;
+  /** Shows a "Clear (n)" link on the row that empties the whole selection. */
+  onClear?: () => void;
+  clearCount?: number;
+}) {
+  const clear = onClear && clearCount > 0 && (
+    <button
+      type="button"
+      onClick={onClear}
+      className="shrink-0 px-2.5 text-[11px] text-muted-foreground transition-colors hover:text-destructive"
+    >
+      Clear ({clearCount})
+    </button>
+  );
+  if (targets.length === 0) {
+    return clear ? <div className="flex justify-end border-b border-border/60 py-1.5">{clear}</div> : null;
+  }
+
+  const sel = new Set(selected);
+  const all = targets.every((v) => sel.has(v));
+  const some = !all && targets.some((v) => sel.has(v));
+
+  if (!all && targets.length > SELECT_ALL_LIMIT) {
+    return (
+      <div className="flex items-center border-b border-border/60">
+        <p className={cn('flex-1 px-2.5 py-1.5 text-[11px] text-muted-foreground', className)}>
+          {targets.length} {searching ? 'matches' : 'options'}. Type to narrow below {SELECT_ALL_LIMIT} to select all.
+        </p>
+        {clear}
+      </div>
+    );
+  }
+
+  function toggleAll() {
+    if (all) {
+      const drop = new Set(targets);
+      onChange(selected.filter((v) => !drop.has(v)));
+    } else {
+      onChange(Array.from(new Set([...selected, ...targets])));
+    }
+  }
+
+  return (
+    <div className="flex items-center border-b border-border/60">
+      <button
+        type="button"
+        onClick={toggleAll}
+        className={cn('flex min-w-0 flex-1 items-center gap-2 px-2.5 py-1.5 text-xs font-medium hover:bg-muted/50', className)}
+      >
+        <span
+          className={cn(
+            'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border',
+            all ? 'border-primary bg-primary' : some ? 'border-primary bg-primary/25' : 'border-input',
+          )}
+        >
+          {all && <Check className="h-2.5 w-2.5 text-primary-foreground" />}
+          {/* A dash, not a tick, when only some are on. */}
+          {some && <span className="h-0.5 w-2 rounded-full bg-primary" />}
+        </span>
+        <span className="truncate">
+          {all ? 'Deselect all' : 'Select all'}
+          {searching ? ` matching (${targets.length})` : ` (${targets.length})`}
+        </span>
+      </button>
+      {clear}
+    </div>
+  );
+}
+
 /** Searchable, multi-select dropdown filter — button trigger + popover with a
  * search box, checkbox list, and selected-chips footer. Shared by any filter
  * bar that needs to match the All Leads page's city/state/course/college/etc.
@@ -30,11 +123,9 @@ export function MultiSelectFilter({
   /**
    * Adds a "Select all" row at the top of the list.
    *
-   * Opt-in rather than always on, because several filters here are backed by
-   * lists that are long enough for it to be a trap: the All Leads city filter
-   * carries 946 values on production, and selecting them all would put roughly
-   * 20 KB of city names into the query string. Turn it on where the list is
-   * short and bounded.
+   * While the reader is searching it selects only the matches. A list longer
+   * than SELECT_ALL_LIMIT has to be narrowed by searching first, so the request
+   * URL cannot grow past what the server accepts.
    */
   selectAll?: boolean;
   /** Overrides the trigger button's sizing classes (defaults to the compact
@@ -58,36 +149,16 @@ export function MultiSelectFilter({
   // Reset search when closed
   useEffect(() => { if (!open) setQuery(''); }, [open]);
 
-  const filtered = useMemo(() => {
-    if (!query.trim()) return options.slice(0, 250);
-    const q = query.toLowerCase();
-    return options.filter((o) => o.label.toLowerCase().includes(q)).slice(0, 250);
+  // Every match, not just the 250 drawn: "Select all matching" must take all of
+  // them, including ones past the end of the visible list.
+  const matches = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return q ? options.filter((o) => o.label.toLowerCase().includes(q)) : options;
   }, [options, query]);
+  const filtered = useMemo(() => matches.slice(0, 250), [matches]);
 
   function toggle(value: string) {
     onChange(selected.includes(value) ? selected.filter((v) => v !== value) : [...selected, value]);
-  }
-
-  /**
-   * What "Select all" acts on: the search results while a query is typed,
-   * everything otherwise. Acting on the whole list while the reader is looking
-   * at four matches would select things they cannot see.
-   */
-  const bulkTarget = query.trim() ? filtered : options;
-  const allBulkSelected =
-    bulkTarget.length > 0 && bulkTarget.every((o) => selected.includes(o.value));
-  const someBulkSelected = bulkTarget.some((o) => selected.includes(o.value));
-
-  function toggleAll() {
-    const values = bulkTarget.map((o) => o.value);
-    if (allBulkSelected) {
-      const drop = new Set(values);
-      // Only clears what is in view — a selection made under a different search
-      // survives, which is what the checkbox in front of them says it will do.
-      onChange(selected.filter((v) => !drop.has(v)));
-    } else {
-      onChange(Array.from(new Set([...selected, ...values])));
-    }
   }
 
   // Button label
@@ -149,33 +220,14 @@ export function MultiSelectFilter({
             )}
           </div>
 
-          {/* Select all */}
-          {selectAll && !loading && bulkTarget.length > 0 && (
-            <button
-              type="button"
-              onClick={toggleAll}
-              className="flex w-full items-center gap-2 border-b border-border/60 px-2.5 py-1.5 text-xs font-medium hover:bg-muted/50"
-            >
-              <span
-                className={cn(
-                  'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border',
-                  allBulkSelected
-                    ? 'border-primary bg-primary'
-                    : someBulkSelected
-                      ? 'border-primary bg-primary/25'
-                      : 'border-input',
-                )}
-              >
-                {allBulkSelected && <Check className="h-2.5 w-2.5 text-primary-foreground" />}
-                {/* A dash, not a tick, when only some are on — a tick would claim
-                    the whole list is selected. */}
-                {!allBulkSelected && someBulkSelected && <span className="h-0.5 w-2 rounded-full bg-primary" />}
-              </span>
-              <span className="truncate">
-                {allBulkSelected ? 'Clear all' : 'Select all'}
-                {query.trim() && ` matching (${bulkTarget.length})`}
-              </span>
-            </button>
+          {/* Select all — acts on the search results while a query is typed */}
+          {selectAll && !loading && (
+            <SelectAllRow
+              targets={matches.map((o) => o.value)}
+              selected={selected}
+              onChange={onChange}
+              searching={!!query.trim()}
+            />
           )}
 
           {/* Options list */}
@@ -204,9 +256,9 @@ export function MultiSelectFilter({
                 </li>
               );
             })}
-            {!query && options.length > 250 && (
+            {matches.length > 250 && (
               <li className="px-3 py-1.5 text-[10px] text-muted-foreground italic border-t border-border/40">
-                Showing 250 of {options.length} — type to search all
+                Showing 250 of {matches.length} — type to narrow
               </li>
             )}
           </ul>

@@ -15,9 +15,18 @@ export type BreakdownRow = {
   untouched: number;
   feedbacks: number;
   convPct: number;
+  /**
+   * Lead Source view only: the source's leads split by their current feedback
+   * (the latest one recorded), with "Fresh" for leads that have none. Counts
+   * are leads, so they add up to `total`.
+   */
+  feedbackSplit?: { label: string; count: number }[];
 };
 
-type GroupBy = 'city' | 'state' | 'counsellor' | 'team' | 'college' | 'course' | 'feedback';
+type GroupBy = 'city' | 'state' | 'counsellor' | 'team' | 'college' | 'course' | 'campaign' | 'feedback';
+
+/** Label for a lead with no current feedback, matching the lead tables. */
+const FRESH_LABEL = 'Fresh';
 
 export async function GET(req: NextRequest) {
   try {
@@ -61,12 +70,18 @@ export async function GET(req: NextRequest) {
 
     let rows: BreakdownRow[] = [];
 
-    if (groupBy === 'city' || groupBy === 'state' || groupBy === 'college' || groupBy === 'course') {
+    if (groupBy === 'city' || groupBy === 'state' || groupBy === 'college' || groupBy === 'course' || groupBy === 'campaign') {
+      // Lead sources are trimmed and blank ones folded into "(Unknown)": values
+      // arriving from CSVs and partner APIs sometimes carry a trailing space or
+      // newline, which would otherwise split one source into two rows.
       const col =
-        groupBy === 'city'    ? Prisma.sql`l.city`    :
-        groupBy === 'state'   ? Prisma.sql`l.state`   :
-        groupBy === 'college' ? Prisma.sql`l.college` :
-                                Prisma.sql`l.course`;
+        groupBy === 'city'     ? Prisma.sql`l.city`    :
+        groupBy === 'state'    ? Prisma.sql`l.state`   :
+        groupBy === 'college'  ? Prisma.sql`l.college` :
+        groupBy === 'campaign' ? Prisma.sql`NULLIF(TRIM(l.campaign), '')` :
+                                 Prisma.sql`l.course`;
+      // Every lead source is worth seeing; the other dimensions keep their top 30.
+      const limit = groupBy === 'campaign' ? 200 : 30;
 
       const raw = await prisma.$queryRaw<{
         label: string | null;
@@ -92,7 +107,7 @@ export async function GET(req: NextRequest) {
         WHERE ${whereClause}
         GROUP BY 1
         ORDER BY total DESC
-        LIMIT 30
+        LIMIT ${limit}
       `;
 
       rows = raw.map((r) => ({
@@ -104,6 +119,32 @@ export async function GET(req: NextRequest) {
         feedbacks: Number(r.feedbacks),
         convPct:  Number(r.total) > 0 ? Math.round((Number(r.called) / Number(r.total)) * 100) : 0,
       }));
+
+      if (groupBy === 'campaign' && rows.length > 0) {
+        // Same leads as the counts above (same WHERE), grouped once more by
+        // their current feedback. No LeadFeedback join here, so no fan-out:
+        // COUNT(*) is one per lead.
+        const split = await prisma.$queryRaw<{ label: string; feedback: string | null; count: bigint }[]>`
+          SELECT
+            COALESCE(NULLIF(TRIM(l.campaign), ''), '(Unknown)') AS label,
+            fo.label                                            AS feedback,
+            COUNT(*)::bigint                                    AS count
+          FROM "Lead" l
+          LEFT JOIN "FeedbackOption" fo ON fo.id = l."currentFeedbackOptionId"
+          WHERE ${whereClause}
+          GROUP BY 1, 2
+        `;
+        const bySource = new Map<string, { label: string; count: number }[]>();
+        for (const r of split) {
+          const list = bySource.get(r.label) ?? [];
+          list.push({ label: r.feedback ?? FRESH_LABEL, count: Number(r.count) });
+          bySource.set(r.label, list);
+        }
+        rows = rows.map((row) => ({
+          ...row,
+          feedbackSplit: (bySource.get(row.label) ?? []).sort((a, b) => b.count - a.count),
+        }));
+      }
     }
 
     else if (groupBy === 'counsellor') {

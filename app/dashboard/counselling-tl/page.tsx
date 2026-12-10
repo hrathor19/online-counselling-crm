@@ -6,7 +6,7 @@ import { useSession } from 'next-auth/react';
 import {
   UserCheck, UserMinus, Loader2, Search, Shuffle, Clock, X,
   ChevronDown, ChevronUp, ChevronRight, RefreshCw,
-  Check, BarChart2, Users, ListFilter,
+  Check, Users, ListFilter,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -18,7 +18,8 @@ import {
 import { useToast } from '@/components/ui/use-toast';
 import { LeadDetailModal } from '@/components/leads/lead-detail-modal';
 import { PaginationBar } from '@/components/shared/pagination-bar';
-import { AttemptsFilter, attemptsParam, attemptsChipLabel, type AttemptsOp } from '@/components/shared/attempts-filter';
+import { AttemptsFilter, attemptsParam, type AttemptsOp } from '@/components/shared/attempts-filter';
+import { SelectAllRow } from '@/components/shared/multi-select-filter';
 import { cn } from '@/lib/utils';
 import { usePermissions } from '@/lib/usePermissions';
 import { joinCsvFilterValues } from '@/lib/csv-filter-value';
@@ -78,16 +79,31 @@ function computeRoundRobin(count: number, agents: Agent[]): RRPreviewRow[] {
   }));
 }
 
-// ─── Filter chip ──────────────────────────────────────────────────────────────
+// ─── Filter field ─────────────────────────────────────────────────────────────
 
-function FilterChip({ label, onRemove }: { label: string; onRemove: () => void }) {
+/**
+ * One control in the filter bar: a small label with a remove button, and the
+ * control under it. Removing clears the filter's value and takes it off the
+ * bar. The control itself already shows what is selected ("6 selected", a
+ * date), so there is no separate row of value chips eating into the table.
+ */
+function FilterField({ label, onRemove, children }: { label: string; onRemove: () => void; children: React.ReactNode }) {
   return (
-    <span className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/5 px-2.5 py-0.5 text-xs font-medium text-primary">
-      {label}
-      <button onClick={onRemove} className="ml-0.5 rounded-full hover:text-primary/60 transition-colors">
-        <X className="h-3 w-3" />
-      </button>
-    </span>
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">{label}</span>
+        <button
+          type="button"
+          onClick={onRemove}
+          aria-label={`Remove ${label} filter`}
+          title={`Remove ${label} filter`}
+          className="rounded text-muted-foreground/60 transition-colors hover:text-destructive"
+        >
+          <X className="h-3 w-3" />
+        </button>
+      </div>
+      {children}
+    </div>
   );
 }
 
@@ -131,6 +147,7 @@ function MultiSelectFilter({
     <div ref={ref} className="relative">
       <button
         onClick={() => setOpen((v) => !v)}
+        title={selected.length > 1 ? selected.join(', ') : undefined}
         className={cn(
           'flex h-8 min-w-[120px] items-center gap-1.5 rounded-md border px-3 text-xs transition-colors',
           selected.length > 0
@@ -158,15 +175,8 @@ function MultiSelectFilter({
               </div>
             </div>
           )}
+          <SelectAllRow targets={filtered} selected={selected} onChange={onChange} searching={!!search.trim()} className="px-3" onClear={() => onChange([])} clearCount={selected.length} />
           <div className="max-h-56 overflow-y-auto">
-            {selected.length > 0 && (
-              <button
-                className="w-full border-b px-3 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/50"
-                onClick={() => onChange([])}
-              >
-                Clear ({selected.length})
-              </button>
-            )}
             {filtered.length === 0 ? (
               <p className="py-4 text-center text-xs text-muted-foreground">No results</p>
             ) : (
@@ -266,15 +276,8 @@ function AgentMultiSelect({
               </div>
             </div>
           )}
+          <SelectAllRow targets={filtered.map((a) => a.id)} selected={selected} onChange={onChange} searching={!!q.trim()} className="px-3" onClear={() => onChange([])} clearCount={selected.length} />
           <div className="max-h-56 overflow-y-auto">
-            {selected.length > 0 && (
-              <button
-                className="w-full border-b px-3 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/50"
-                onClick={() => onChange([])}
-              >
-                Clear ({selected.length})
-              </button>
-            )}
             {filtered.length === 0 ? (
               <p className="py-4 text-center text-xs text-muted-foreground">No results</p>
             ) : (
@@ -569,6 +572,7 @@ function FeedbackMultiSelect({
   onChange: (ids: string[]) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -578,6 +582,8 @@ function FeedbackMultiSelect({
     document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
   }, []);
+
+  useEffect(() => { if (!open) setQ(''); }, [open]);
 
   function toggle(value: string) {
     if (value === '__fresh__') {
@@ -603,6 +609,12 @@ function FeedbackMultiSelect({
         : `${selected.length} selected`;
 
   const allItems = [{ id: '__fresh__', label: 'Fresh (no calls yet)' }, ...options];
+  const query = q.trim().toLowerCase();
+  const visible = query ? allItems.filter((i) => i.label.toLowerCase().includes(query)) : allItems;
+  // Fresh is exclusive (no feedback at all), so "Select all" covers only the
+  // feedback options and lifts Fresh if it was on.
+  const bulkTargets = visible.filter((i) => i.id !== '__fresh__').map((i) => i.id);
+  const withoutFresh = selected.filter((v) => v !== '__fresh__');
 
   return (
     <div ref={ref} className="relative">
@@ -620,17 +632,35 @@ function FeedbackMultiSelect({
       </button>
 
       {open && (
-        <div className="absolute left-0 top-full z-50 mt-1 w-52 rounded-lg border bg-background shadow-lg">
+        <div className="absolute left-0 top-full z-50 mt-1 w-56 rounded-lg border bg-background shadow-lg">
+          {allItems.length > 5 && (
+            <div className="border-b p-2">
+              <div className="relative">
+                <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                <input
+                  className="w-full rounded-md bg-muted/40 py-1.5 pl-7 pr-2 text-xs outline-none placeholder:text-muted-foreground"
+                  placeholder="Search…"
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                  autoFocus
+                />
+              </div>
+            </div>
+          )}
+          <SelectAllRow
+            targets={bulkTargets}
+            selected={withoutFresh}
+            onChange={onChange}
+            searching={!!query}
+            className="px-3"
+            onClear={() => onChange([])}
+            clearCount={selected.length}
+          />
           <div className="max-h-60 overflow-y-auto">
-            {selected.length > 0 && (
-              <button
-                className="w-full border-b px-3 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/50"
-                onClick={() => onChange([])}
-              >
-                Clear selection ({selected.length})
-              </button>
+            {visible.length === 0 && (
+              <p className="py-4 text-center text-xs text-muted-foreground">No results</p>
             )}
-            {allItems.map((item) => {
+            {visible.map((item) => {
               const isSelected = selected.includes(item.id);
               return (
                 <button
@@ -652,72 +682,6 @@ function FeedbackMultiSelect({
               );
             })}
           </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ─── Team load section (collapsible) ─────────────────────────────────────────
-
-function TeamLoadSection({ agents, highlightIds }: { agents: Agent[]; highlightIds: string[] }) {
-  const [expanded, setExpanded] = useState(false);
-  if (!agents.length) return null;
-
-  const max = Math.max(...agents.map((a) => a._count.assignedLeads), 1);
-  const total = agents.reduce((s, a) => s + a._count.assignedLeads, 0);
-  const avg = (total / agents.length).toFixed(1);
-
-  return (
-    <div className="overflow-hidden rounded-lg border bg-muted/20">
-      <button
-        onClick={() => setExpanded((v) => !v)}
-        className="flex w-full items-center justify-between px-3 py-2 text-xs transition-colors hover:bg-muted/30"
-      >
-        <div className="flex min-w-0 items-center gap-2">
-          <BarChart2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-          <span className="shrink-0 font-semibold uppercase tracking-wider text-muted-foreground">Team Load</span>
-          {/* Short summary on phones, full detail from sm up */}
-          <span className="truncate text-muted-foreground sm:hidden">
-            · {agents.length} agents · {total} leads
-          </span>
-          <span className="hidden truncate text-muted-foreground sm:inline">
-            · {agents.length} counsellors · avg {avg} leads · {total} total assigned
-          </span>
-        </div>
-        {expanded
-          ? <ChevronUp className="h-3.5 w-3.5 text-muted-foreground" />
-          : <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />}
-      </button>
-
-      {expanded && (
-        <div className="grid grid-cols-2 gap-1.5 border-t p-2.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-          {agents.map((a) => {
-            const pct = Math.round((a._count.assignedLeads / max) * 100);
-            const hl = highlightIds.includes(a.id);
-            return (
-              <div
-                key={a.id}
-                className={cn(
-                  'rounded-md border px-2.5 py-2',
-                  hl ? 'border-primary/50 bg-primary/5' : 'border-slate-200 bg-white',
-                )}
-              >
-                <div className="mb-1 flex items-center justify-between gap-1">
-                  <span className="truncate text-xs font-medium" title={a.name}>{a.name}</span>
-                  <span className={cn('shrink-0 text-xs font-bold', hl ? 'text-primary' : 'text-muted-foreground')}>
-                    {a._count.assignedLeads}
-                  </span>
-                </div>
-                <div className="h-1 w-full overflow-hidden rounded-full bg-slate-100">
-                  <div
-                    className={cn('h-full rounded-full transition-all', hl ? 'bg-primary' : 'bg-emerald-400')}
-                    style={{ width: `${pct}%` }}
-                  />
-                </div>
-              </div>
-            );
-          })}
         </div>
       )}
     </div>
@@ -981,44 +945,50 @@ export default function CounsellingTLPage() {
 
   const rrPreview = useMemo(() => computeRoundRobin(selectedIds.length, rrAgents), [selectedIds.length, rrAgents]);
 
-  // Build active filter chips
-  const activeFilters = useMemo(() => {
-    const chips: { key: string; label: string; onRemove: () => void }[] = [];
-    if (assignmentFilter !== 'all') chips.push({
-      key: 'assignment',
-      label: assignmentFilter.charAt(0).toUpperCase() + assignmentFilter.slice(1),
-      onRemove: () => setAssignmentFilter('all'),
-    });
-    cityFilters.forEach((v)       => chips.push({ key: `city-${v}`,        label: `City: ${v}`,        onRemove: () => setCityFilters((p)       => p.filter((x) => x !== v)) }));
-    stateFilters.forEach((v)      => chips.push({ key: `state-${v}`,       label: `State: ${v}`,       onRemove: () => setStateFilters((p)      => p.filter((x) => x !== v)) }));
-    campaignFilters.forEach((v)   => chips.push({ key: `campaign-${v}`,    label: `Campaign: ${v}`,    onRemove: () => setCampaignFilters((p)   => p.filter((x) => x !== v)) }));
-    courseFilters.forEach((v)     => chips.push({ key: `course-${v}`,      label: `Course: ${v}`,      onRemove: () => setCourseFilters((p)     => p.filter((x) => x !== v)) }));
-    collegeFilters.forEach((v)    => chips.push({ key: `college-${v}`,     label: `College: ${v}`,     onRemove: () => setCollegeFilters((p)    => p.filter((x) => x !== v)) }));
-    feedbackFilter.forEach((v) => {
-      const fbLabel = v === '__fresh__'
-        ? 'Fresh'
-        : (feedbackOptions.find((o) => o.id === v)?.label ?? v);
-      chips.push({ key: `fb-${v}`, label: `Last Feedback: ${fbLabel}`, onRemove: () => setFeedbackFilter((prev) => prev.filter((x) => x !== v)) });
-    });
-    if (updatedFrom) chips.push({ key: 'ufrom', label: `Updated From: ${updatedFrom}`, onRemove: () => setUpdatedFrom('') });
-    if (updatedTo)   chips.push({ key: 'uto',   label: `Updated To: ${updatedTo}`,     onRemove: () => setUpdatedTo('') });
-    if (assignedFrom) chips.push({ key: 'afrom', label: `Assigned From: ${assignedFrom}`, onRemove: () => setAssignedFrom('') });
-    if (assignedTo)   chips.push({ key: 'ato',   label: `Assigned To: ${assignedTo}`,     onRemove: () => setAssignedTo('') });
-    if (uploadedFrom) chips.push({ key: 'upfrom', label: `Uploaded From: ${uploadedFrom}`, onRemove: () => setUploadedFrom('') });
-    if (uploadedTo)   chips.push({ key: 'upto',   label: `Uploaded To: ${uploadedTo}`,     onRemove: () => setUploadedTo('') });
-    if (attemptsParam(attemptsOp, attemptsValue)) {
-      chips.push({ key: 'attempts', label: attemptsChipLabel(attemptsOp, attemptsValue), onRemove: () => setAttemptsValue('') });
-    }
-    agentFilters.forEach((id) => {
-      const agent = agents.find((a) => a.id === id);
-      if (agent) chips.push({
-        key: id,
-        label: agent.name,
-        onRemove: () => setAgentFilters((prev) => prev.filter((i) => i !== id)),
-      });
-    });
-    return chips;
-  }, [assignmentFilter, cityFilters, stateFilters, campaignFilters, courseFilters, collegeFilters, feedbackFilter, feedbackOptions, updatedFrom, updatedTo, assignedFrom, assignedTo, uploadedFrom, uploadedTo, attemptsOp, attemptsValue, agentFilters, agents]);
+  /** How many filters currently narrow the list (a filter with no value does not count). */
+  const appliedFilterCount = [
+    assignmentFilter !== 'all',
+    cityFilters.length > 0, stateFilters.length > 0, campaignFilters.length > 0,
+    courseFilters.length > 0, collegeFilters.length > 0, agentFilters.length > 0,
+    feedbackFilter.length > 0,
+    !!attemptsParam(attemptsOp, attemptsValue),
+    !!(updatedFrom || updatedTo), !!(assignedFrom || assignedTo), !!(uploadedFrom || uploadedTo),
+  ].filter(Boolean).length;
+
+  /** Takes one filter off the bar and clears whatever it was set to. */
+  function removeFilter(key: string) {
+    const clear: Record<string, () => void> = {
+      city: () => setCityFilters([]),
+      state: () => setStateFilters([]),
+      course: () => setCourseFilters([]),
+      college: () => setCollegeFilters([]),
+      campaign: () => setCampaignFilters([]),
+      agent: () => setAgentFilters([]),
+      feedback: () => setFeedbackFilter([]),
+      attempts: () => setAttemptsValue(''),
+      updatedAt: () => { setUpdatedFrom(''); setUpdatedTo(''); },
+      assignedAt: () => { setAssignedFrom(''); setAssignedTo(''); },
+      uploadedAt: () => { setUploadedFrom(''); setUploadedTo(''); },
+    };
+    clear[key]?.();
+    setSelectedFilters((prev) => prev.filter((k) => k !== key));
+    setDialogFilters((prev) => prev.filter((k) => k !== key));
+  }
+
+  /**
+   * Whether the filter bar is folded away. The filters still apply while it is
+   * hidden; folding it only gives the table the height back, which matters on
+   * a laptop screen. Remembered on this browser.
+   */
+  const [filterBarHidden, setFilterBarHidden] = useState(false);
+  useEffect(() => {
+    try { setFilterBarHidden(window.localStorage.getItem('assign-leads:filter-bar-hidden') === '1'); } catch { /* ignore */ }
+  }, []);
+  const toggleFilterBar = () => {
+    const next = !filterBarHidden;
+    setFilterBarHidden(next);
+    try { window.localStorage.setItem('assign-leads:filter-bar-hidden', next ? '1' : '0'); } catch { /* ignore */ }
+  };
 
   function clearAllFilters() {
     setAssignmentFilter('all');
@@ -1280,13 +1250,14 @@ export default function CounsellingTLPage() {
             <Button
               variant="outline" size="sm"
               onClick={openFilterDialog}
-              className={cn('flex-1 sm:flex-none', selectedFilters.length > 0 && 'border-primary text-primary')}
+              className={cn('flex-1 sm:flex-none', appliedFilterCount > 0 && 'border-primary text-primary')}
+              title={appliedFilterCount > 0 ? `${appliedFilterCount} filter(s) applied` : 'Choose filters'}
             >
               <ListFilter className="mr-1.5 h-3.5 w-3.5" />
               Filters
-              {selectedFilters.length > 0 && (
+              {appliedFilterCount > 0 && (
                 <Badge variant="secondary" className="ml-1.5 h-4 min-w-4 px-1 text-[10px]">
-                  {selectedFilters.length}
+                  {appliedFilterCount}
                 </Badge>
               )}
             </Button>
@@ -1295,7 +1266,21 @@ export default function CounsellingTLPage() {
               <RefreshCw className={cn('h-4 w-4', isFetching && 'animate-spin')} />
             </Button>
 
-            {activeFilters.length > 0 && (
+            {selectedFilters.length > 0 && (
+              <Button
+                variant="ghost" size="sm"
+                className="text-muted-foreground"
+                onClick={toggleFilterBar}
+                aria-expanded={!filterBarHidden}
+                title={filterBarHidden ? 'Show the filter bar' : 'Hide the filter bar (filters stay applied)'}
+              >
+                {filterBarHidden
+                  ? <><ChevronDown className="mr-1 h-3.5 w-3.5" /> Show filters</>
+                  : <><ChevronUp className="mr-1 h-3.5 w-3.5" /> Hide filters</>}
+              </Button>
+            )}
+
+            {(appliedFilterCount > 0 || selectedFilters.length > 0) && (
               <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={clearAllFilters}>
                 <X className="mr-1 h-3.5 w-3.5" /> Clear all
               </Button>
@@ -1303,53 +1288,45 @@ export default function CounsellingTLPage() {
           </div>
 
           {/* ── Active selected filters ── */}
-          {selectedFilters.length > 0 && (
-            <div className="flex flex-wrap gap-3 rounded-lg border border-border/60 bg-muted/10 p-3 items-end">
+          {selectedFilters.length > 0 && !filterBarHidden && (
+            <div className="flex flex-wrap items-end gap-x-3 gap-y-2 rounded-lg border border-border/60 bg-muted/10 px-3 py-2">
               {selectedFilters.includes('city') && (
-                <div className="flex flex-col gap-1">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">City</span>
+                <FilterField label="City" onRemove={() => removeFilter('city')}>
                   <MultiSelectFilter placeholder="All Cities" options={filterOptions?.cities ?? []} selected={cityFilters} onChange={setCityFilters} />
-                </div>
+                </FilterField>
               )}
               {selectedFilters.includes('state') && (
-                <div className="flex flex-col gap-1">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">State</span>
+                <FilterField label="State" onRemove={() => removeFilter('state')}>
                   <MultiSelectFilter placeholder="All States" options={filterOptions?.states ?? []} selected={stateFilters} onChange={setStateFilters} />
-                </div>
+                </FilterField>
               )}
               {selectedFilters.includes('course') && (
-                <div className="flex flex-col gap-1">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Course</span>
+                <FilterField label="Course" onRemove={() => removeFilter('course')}>
                   <MultiSelectFilter placeholder="All Courses" options={filterOptions?.courses ?? []} selected={courseFilters} onChange={setCourseFilters} />
-                </div>
+                </FilterField>
               )}
               {selectedFilters.includes('college') && (
-                <div className="flex flex-col gap-1">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">College</span>
+                <FilterField label="College" onRemove={() => removeFilter('college')}>
                   <MultiSelectFilter placeholder="All Colleges" options={filterOptions?.colleges ?? []} selected={collegeFilters} onChange={setCollegeFilters} />
-                </div>
+                </FilterField>
               )}
               {selectedFilters.includes('campaign') && (
-                <div className="flex flex-col gap-1">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Lead Source</span>
+                <FilterField label="Lead Source" onRemove={() => removeFilter('campaign')}>
                   <MultiSelectFilter placeholder="All Campaigns" options={filterOptions?.campaigns ?? []} selected={campaignFilters} onChange={setCampaignFilters} />
-                </div>
+                </FilterField>
               )}
               {selectedFilters.includes('agent') && (
-                <div className="flex flex-col gap-1">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Counsellor</span>
+                <FilterField label="Counsellor" onRemove={() => removeFilter('agent')}>
                   <AgentMultiSelect agents={agents} selected={agentFilters} onChange={setAgentFilters} />
-                </div>
+                </FilterField>
               )}
               {selectedFilters.includes('feedback') && (
-                <div className="flex flex-col gap-1">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Last Feedback</span>
+                <FilterField label="Last Feedback" onRemove={() => removeFilter('feedback')}>
                   <FeedbackMultiSelect options={feedbackOptions} selected={feedbackFilter} onChange={setFeedbackFilter} />
-                </div>
+                </FilterField>
               )}
               {selectedFilters.includes('attempts') && (
-                <div className="flex flex-col gap-1">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Total Attempts</span>
+                <FilterField label="Total Attempts" onRemove={() => removeFilter('attempts')}>
                   <AttemptsFilter
                     op={attemptsOp}
                     value={attemptsValue}
@@ -1357,58 +1334,37 @@ export default function CounsellingTLPage() {
                     onValueChange={setAttemptsValue}
                     controlClassName="h-8 text-xs"
                   />
-                </div>
+                </FilterField>
               )}
               {selectedFilters.includes('updatedAt') && (
-                <>
-                  <div className="flex flex-col gap-1">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Updated From</span>
-                    <Input type="date" className="h-8 w-36 text-xs" value={updatedFrom} onChange={(e) => setUpdatedFrom(e.target.value)} />
+                <FilterField label="Updated Date" onRemove={() => removeFilter('updatedAt')}>
+                  <div className="flex items-center gap-1">
+                    <Input type="date" className="h-8 w-[8.5rem] text-xs" aria-label="Updated from" value={updatedFrom} onChange={(e) => setUpdatedFrom(e.target.value)} />
+                    <span className="text-xs text-muted-foreground">–</span>
+                    <Input type="date" className="h-8 w-[8.5rem] text-xs" aria-label="Updated to" value={updatedTo} min={updatedFrom || undefined} onChange={(e) => setUpdatedTo(e.target.value)} />
                   </div>
-                  <div className="flex flex-col gap-1">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Updated To</span>
-                    <Input type="date" className="h-8 w-36 text-xs" value={updatedTo} min={updatedFrom || undefined} onChange={(e) => setUpdatedTo(e.target.value)} />
-                  </div>
-                </>
+                </FilterField>
               )}
               {selectedFilters.includes('assignedAt') && (
-                <>
-                  <div className="flex flex-col gap-1">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Assigned From</span>
-                    <Input type="date" className="h-8 w-36 text-xs" value={assignedFrom} onChange={(e) => setAssignedFrom(e.target.value)} />
+                <FilterField label="Assigned Date" onRemove={() => removeFilter('assignedAt')}>
+                  <div className="flex items-center gap-1">
+                    <Input type="date" className="h-8 w-[8.5rem] text-xs" aria-label="Assigned from" value={assignedFrom} onChange={(e) => setAssignedFrom(e.target.value)} />
+                    <span className="text-xs text-muted-foreground">–</span>
+                    <Input type="date" className="h-8 w-[8.5rem] text-xs" aria-label="Assigned to" value={assignedTo} min={assignedFrom || undefined} onChange={(e) => setAssignedTo(e.target.value)} />
                   </div>
-                  <div className="flex flex-col gap-1">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Assigned To</span>
-                    <Input type="date" className="h-8 w-36 text-xs" value={assignedTo} min={assignedFrom || undefined} onChange={(e) => setAssignedTo(e.target.value)} />
-                  </div>
-                </>
+                </FilterField>
               )}
               {selectedFilters.includes('uploadedAt') && (
-                <>
-                  <div className="flex flex-col gap-1">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Uploaded From</span>
-                    <Input type="date" className="h-8 w-36 text-xs" value={uploadedFrom} onChange={(e) => setUploadedFrom(e.target.value)} />
+                <FilterField label="Uploaded Date" onRemove={() => removeFilter('uploadedAt')}>
+                  <div className="flex items-center gap-1">
+                    <Input type="date" className="h-8 w-[8.5rem] text-xs" aria-label="Uploaded from" value={uploadedFrom} onChange={(e) => setUploadedFrom(e.target.value)} />
+                    <span className="text-xs text-muted-foreground">–</span>
+                    <Input type="date" className="h-8 w-[8.5rem] text-xs" aria-label="Uploaded to" value={uploadedTo} min={uploadedFrom || undefined} onChange={(e) => setUploadedTo(e.target.value)} />
                   </div>
-                  <div className="flex flex-col gap-1">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Uploaded To</span>
-                    <Input type="date" className="h-8 w-36 text-xs" value={uploadedTo} min={uploadedFrom || undefined} onChange={(e) => setUploadedTo(e.target.value)} />
-                  </div>
-                </>
+                </FilterField>
               )}
             </div>
           )}
-
-          {/* ── Active filter chips ── */}
-          {activeFilters.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {activeFilters.map((f) => (
-                <FilterChip key={f.key} label={f.label} onRemove={f.onRemove} />
-              ))}
-            </div>
-          )}
-
-          {/* ── Team load (collapsible) ── */}
-          <TeamLoadSection agents={agents} highlightIds={agentFilters} />
 
           {/* ── Stats strip ── */}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2 sm:gap-4 text-xs text-muted-foreground">

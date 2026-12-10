@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useCallback } from 'react';
+import { Fragment, useState, useMemo, useCallback } from 'react';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -12,7 +12,7 @@ import {
 import {
   Users, TrendingUp, PhoneCall, UserCheck, UserX,
   MessageSquare, Download, RefreshCw, BarChart3, Filter,
-  ChevronUp, ChevronDown, ChevronsUpDown, ArrowUpRight,
+  ChevronUp, ChevronDown, ChevronRight, ChevronsUpDown, ArrowUpRight,
   Receipt, GraduationCap,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -40,7 +40,7 @@ interface SummaryData  {
   timeline: TimelineItem[];
   teams: { id: string; name: string; teamLeadId: string | null; leads: number }[];
 }
-type GroupBy = 'city' | 'state' | 'counsellor' | 'team' | 'college' | 'course' | 'feedback';
+type GroupBy = 'city' | 'state' | 'counsellor' | 'team' | 'college' | 'course' | 'campaign' | 'feedback';
 type SortKey = 'label' | 'total' | 'called' | 'untouched' | 'feedbacks' | 'convPct';
 type SortDir = 'asc' | 'desc';
 
@@ -58,6 +58,7 @@ const PIVOT_DIMS: { key: GroupBy; label: string }[] = [
   { key: 'team',       label: 'Team'       },
   { key: 'college',    label: 'College'    },
   { key: 'course',     label: 'Course'     },
+  { key: 'campaign',   label: 'Lead Source' },
   { key: 'feedback',   label: 'Feedback'   },
 ];
 
@@ -66,11 +67,27 @@ const PIVOT_DIMS: { key: GroupBy; label: string }[] = [
 const fmt  = (n: number) => n.toLocaleString('en-IN');
 const pct  = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 100) : 0);
 
+/** Feedback labels across all rows, most common first — the split's column order. */
+function splitLabels(rows: BreakdownRow[]): string[] {
+  const totals = new Map<string, number>();
+  for (const r of rows) for (const f of r.feedbackSplit ?? []) totals.set(f.label, (totals.get(f.label) ?? 0) + f.count);
+  return Array.from(totals).sort((a, b) => b[1] - a[1]).map(([l]) => l);
+}
+
+const csvCell = (v: string | number) => {
+  const t = String(v);
+  return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+};
+
 function csvDownload(rows: BreakdownRow[], dim: string) {
-  const header = 'Label,Total,Assigned,Called,Untouched,Feedbacks,Call%';
-  const body   = rows.map((r) =>
-    [r.label, r.total, r.assigned, r.called, r.untouched, r.feedbacks, r.convPct + '%'].join(',')
-  );
+  // The Lead Source view adds one column per current feedback (lead counts).
+  const fbCols = splitLabels(rows);
+  const header = ['Label', 'Total', 'Assigned', 'Called', 'Untouched', 'Feedbacks', 'Call%', ...fbCols].map(csvCell).join(',');
+  const body   = rows.map((r) => {
+    const split = new Map((r.feedbackSplit ?? []).map((f) => [f.label, f.count]));
+    return [r.label, r.total, r.assigned, r.called, r.untouched, r.feedbacks, r.convPct + '%', ...fbCols.map((l) => split.get(l) ?? 0)]
+      .map(csvCell).join(',');
+  });
   const blob = new Blob([[header, ...body].join('\n')], { type: 'text/csv' });
   const url  = URL.createObjectURL(blob);
   const a    = Object.assign(document.createElement('a'), { href: url, download: `breakdown_${dim}.csv` });
@@ -185,6 +202,45 @@ function MiniBar({ value, max, color }: { value: number; max: number; color: str
   );
 }
 
+// ─── Feedback split (Lead Source view) ───────────────────────────────────────
+
+/**
+ * How one lead source's leads stand, by their current feedback: a stacked bar
+ * for the shape at a glance, then every feedback with its lead count and share.
+ * Colours follow the overall order of `allLabels`, so "Not Connected" is the
+ * same colour on every source.
+ */
+function FeedbackSplit({ split, total, allLabels }: {
+  split: { label: string; count: number }[]; total: number; allLabels: string[];
+}) {
+  const colorOf = (label: string) =>
+    label === 'Fresh' ? '#94a3b8' : CHART_COLORS[Math.max(0, allLabels.filter((l) => l !== 'Fresh').indexOf(label)) % CHART_COLORS.length];
+  if (split.length === 0) return <p className="text-xs text-muted-foreground">No leads.</p>;
+  return (
+    <div className="space-y-3">
+      <div className="flex h-2 w-full overflow-hidden rounded-full bg-muted">
+        {split.map((f) => (
+          <div
+            key={f.label}
+            title={`${f.label}: ${fmt(f.count)} (${pct(f.count, total)}%)`}
+            style={{ width: `${(f.count / Math.max(total, 1)) * 100}%`, background: colorOf(f.label) }}
+          />
+        ))}
+      </div>
+      <div className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-3">
+        {split.map((f) => (
+          <div key={f.label} className="flex items-center gap-2 text-xs">
+            <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: colorOf(f.label) }} />
+            <span className="flex-1 truncate" title={f.label}>{f.label}</span>
+            <span className="tabular-nums font-medium">{fmt(f.count)}</span>
+            <span className="w-9 text-right tabular-nums text-muted-foreground">{pct(f.count, total)}%</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 // ─── Pivot Table ──────────────────────────────────────────────────────────────
 
 function PivotTable({ groupBy, from, to, teamId }: {
@@ -220,16 +276,36 @@ function PivotTable({ groupBy, from, to, teamId }: {
   const isFB = groupBy === 'feedback';
   const th   = { sk, sd, onSort };
 
+  // Lead Source rows open to show their feedback split.
+  const hasSplit = groupBy === 'campaign';
+  const allLabels = useMemo(() => (hasSplit ? splitLabels(data) : []), [data, hasSplit]);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const toggleRow = (label: string) => setExpanded((prev) => {
+    const next = new Set(prev);
+    if (next.has(label)) next.delete(label); else next.add(label);
+    return next;
+  });
+  const allExpanded = sorted.length > 0 && sorted.every((r) => expanded.has(r.label));
+
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
         <p className="text-xs text-muted-foreground">
           {isLoading ? 'Loading…' : `${sorted.length} rows`}
+          {hasSplit && !isLoading && sorted.length > 0 && ' · click a source to see its leads by current feedback'}
         </p>
-        <Button size="sm" variant="outline" className="h-7 gap-1.5 text-xs"
-          disabled={data.length === 0} onClick={() => csvDownload(sorted, groupBy)}>
-          <Download className="h-3 w-3" /> Export CSV
-        </Button>
+        <div className="flex items-center gap-2">
+          {hasSplit && sorted.length > 0 && (
+            <Button size="sm" variant="ghost" className="h-7 text-xs"
+              onClick={() => setExpanded(allExpanded ? new Set() : new Set(sorted.map((r) => r.label)))}>
+              {allExpanded ? 'Collapse all' : 'Expand all'}
+            </Button>
+          )}
+          <Button size="sm" variant="outline" className="h-7 gap-1.5 text-xs"
+            disabled={data.length === 0} onClick={() => csvDownload(sorted, groupBy)}>
+            <Download className="h-3 w-3" /> Export CSV
+          </Button>
+        </div>
       </div>
 
       {isLoading
@@ -252,9 +328,19 @@ function PivotTable({ groupBy, from, to, teamId }: {
                   {sorted.length === 0 && (
                     <tr><td colSpan={6} className="py-10 text-center text-sm text-muted-foreground">No data for this dimension</td></tr>
                   )}
-                  {sorted.map((row, i) => (
-                    <tr key={i} className="hover:bg-muted/20 transition-colors">
+                  {sorted.map((row, i) => {
+                    const open = hasSplit && expanded.has(row.label);
+                    return (
+                    <Fragment key={i}>
+                    <tr
+                      className={cn('hover:bg-muted/20 transition-colors', hasSplit && 'cursor-pointer', open && 'bg-muted/20')}
+                      onClick={hasSplit ? () => toggleRow(row.label) : undefined}
+                      aria-expanded={hasSplit ? open : undefined}
+                    >
                       <td className="px-3 py-2.5 font-medium">
+                        {hasSplit && (
+                          <ChevronRight className={cn('mr-1.5 inline h-3.5 w-3.5 -translate-y-px text-muted-foreground transition-transform', open && 'rotate-90')} />
+                        )}
                         {row.label}
                         {row.subLabel && <span className="ml-1.5 text-xs text-muted-foreground font-normal">({row.subLabel})</span>}
                       </td>
@@ -275,7 +361,19 @@ function PivotTable({ groupBy, from, to, teamId }: {
                         </td>
                       )}
                     </tr>
-                  ))}
+                    {open && (
+                      <tr className="bg-muted/10">
+                        <td colSpan={6} className="px-6 py-3">
+                          <p className="mb-2 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
+                            {fmt(row.total)} leads by current feedback
+                          </p>
+                          <FeedbackSplit split={row.feedbackSplit ?? []} total={row.total} allLabels={allLabels} />
+                        </td>
+                      </tr>
+                    )}
+                    </Fragment>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
