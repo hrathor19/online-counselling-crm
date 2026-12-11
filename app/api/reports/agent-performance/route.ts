@@ -65,7 +65,7 @@ export async function GET(req: NextRequest) {
       isActive: true,
       OR: [{ managedById: session.user.id }, { team: { teamLeadId: session.user.id } }],
     };
-  } else if (role === 'SUPER_ADMIN' || role === 'REPORTS') {
+  } else if (role === 'SUPER_ADMIN' || role === 'REPORTS' || role === 'OPERATIONS') {
     scope = { role: 'COUNSELLING_AGENT', isActive: true };
   } else {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });

@@ -27,19 +27,19 @@ import { isValidPhone } from '@/lib/phone';
  * imported from a file are the same shape.
  */
 
-// Phone only. Email is still format-checked when something is typed, but an
-// untouched input submits '' and must read as "not given" rather than as a
-// malformed address — hence the explicit empty-string branch.
+// Name, Email, Phone, Course and Lead Source are mandatory; City, State and
+// College stay optional. The API applies the same rule.
 const singleLeadSchema = z.object({
-  name:     z.string().optional(),
-  email:    z.string().email('Invalid email').or(z.literal('')).optional(),
+  name:     z.string({ required_error: 'Name is required' }).trim().min(1, 'Name is required'),
+  email:    z.string({ required_error: 'Email is required' }).trim().min(1, 'Email is required').email('Invalid email'),
   phone:    z.string().refine((v) => isValidPhone(v), { message: 'Phone must be 10 digits starting 6, 7, 8 or 9' }),
   college:  z.string().optional(),
   city:     z.string().optional(),
   state:    z.string().optional(),
-  course:   z.string().optional(),
-  campaign: z.string().optional(),
+  course:   z.string({ required_error: 'Course is required' }).trim().min(1, 'Course is required'),
+  campaign: z.string({ required_error: 'Lead Source is required' }).trim().min(1, 'Lead Source is required'),
 });
+const Req = () => <span className="text-destructive">*</span>;
 export type SingleLeadForm = z.infer<typeof singleLeadSchema>;
 
 /** What POST /api/leads answers with — a new lead, or a merge onto an existing one. */
@@ -144,8 +144,10 @@ export function AddLeadDialog({
           // The API says "already enquired about that college and course" on a
           // 409 and "Forbidden" on a 403 — both are worth showing verbatim
           // rather than a generic failure.
+          const fieldErrors = body?.error?.fieldErrors as Record<string, string[]> | undefined;
+          const firstFieldError = fieldErrors ? Object.values(fieldErrors).flat()[0] : undefined;
           throw new Error(
-            typeof body?.error === 'string' ? body.error : 'Could not add this lead. Please try again.',
+            typeof body?.error === 'string' ? body.error : firstFieldError ?? 'Could not add this lead. Please try again.',
           );
         }
         return body as AddLeadResponse;
@@ -185,12 +187,12 @@ export function AddLeadDialog({
         <form onSubmit={handleSubmit((data) => mutation.mutate(data))} className="space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <Label>Name</Label>
+              <Label>Name <Req /></Label>
               <Input {...register('name')} placeholder="Full name" autoFocus />
               {errors.name && <p className="text-xs text-destructive">{errors.name.message}</p>}
             </div>
             <div className="space-y-1.5">
-              <Label>Email</Label>
+              <Label>Email <Req /></Label>
               <Input {...register('email')} type="email" placeholder="email@example.com" />
               {errors.email && <p className="text-xs text-destructive">{errors.email.message}</p>}
             </div>
@@ -218,13 +220,14 @@ export function AddLeadDialog({
               />
             </div>
             <div className="space-y-1.5">
-              <Label>Course</Label>
+              <Label>Course <Req /></Label>
               <SearchableSelect
                 options={courseOptions}
                 value={watch('course') ?? ''}
                 onChange={(v) => setValue('course', v, { shouldValidate: true })}
                 placeholder="— Select Course —"
               />
+              {errors.course && <p className="text-xs text-destructive">{errors.course.message}</p>}
             </div>
             <div className="space-y-1.5">
               <Label>College</Label>
@@ -237,13 +240,14 @@ export function AddLeadDialog({
               {errors.college && <p className="text-xs text-destructive">{errors.college.message}</p>}
             </div>
             <div className="space-y-1.5">
-              <Label>Lead Source</Label>
+              <Label>Lead Source <Req /></Label>
               <SearchableSelect
                 options={leadSourceOptions}
                 value={watch('campaign') ?? ''}
                 onChange={(v) => setValue('campaign', v, { shouldValidate: true })}
                 placeholder="— Select Lead Source —"
               />
+              {errors.campaign && <p className="text-xs text-destructive">{errors.campaign.message}</p>}
             </div>
           </div>
           <DialogFooter>

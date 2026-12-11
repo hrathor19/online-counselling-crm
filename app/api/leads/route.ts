@@ -25,15 +25,17 @@ import { Feature } from '@prisma/client';
  * submits an untouched input as '', which an `.email()` check would reject
  * as malformed rather than read as absent.
  */
+// Name, Email, Phone, Course and Lead Source are mandatory for a single lead;
+// the form enforces the same rule, this is the backstop.
 const singleLeadSchema = z.object({
-  name:        z.string().optional().nullable(),
-  email:       z.string().email('Invalid email').or(z.literal('')).optional().nullable(),
+  name:        z.string().trim().min(1, 'Name is required'),
+  email:       z.string().trim().min(1, 'Email is required').email('Invalid email'),
   phone:       z.string().refine((v) => isValidPhone(v), { message: 'Phone must be 10 digits starting 6, 7, 8 or 9' }),
   college:     z.string().optional().nullable(),
   city:        z.string().optional().nullable(),
   state:       z.string().optional().nullable(),
-  course:      z.string().optional().nullable(),
-  campaign:    z.string().optional().nullable(),
+  course:      z.string().trim().min(1, 'Course is required'),
+  campaign:    z.string().trim().min(1, 'Lead Source is required'),
   leadType:    z.string().optional().nullable(),
   leadOrigin:  z.string().optional().nullable(),
 });
@@ -191,6 +193,7 @@ export async function POST(req: NextRequest) {
 const SORTABLE = [
   'name', 'email', 'phone', 'city', 'state', 'course', 'college',
   'campaign', 'agent', 'assignedAt', 'updatedAt', 'uploadedAt', 'createdAt',
+  'attempts',
 ] as const;
 
 type SortKey = typeof SORTABLE[number];
@@ -201,6 +204,8 @@ function orderForSort(sortBy: SortKey, dir: 'asc' | 'desc') {
   // the same lead can appear on two pages, or on neither.
   const tiebreak = { id: 'asc' as const };
   if (sortBy === 'agent') return [{ assignedTo: { name: dir } }, tiebreak];
+  // Attempts = number of feedback rows on the lead.
+  if (sortBy === 'attempts') return [{ feedbacks: { _count: dir } }, tiebreak];
   // Nulls last in both directions: a lead with no city is not "before A".
   const nullable: SortKey[] = ['city', 'state', 'course', 'college', 'campaign', 'assignedAt', 'uploadedAt', 'email'];
   if (nullable.includes(sortBy)) return [{ [sortBy]: { sort: dir, nulls: 'last' } }, tiebreak];

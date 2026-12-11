@@ -304,6 +304,15 @@ const COLUMNS: ColumnDef[] = [
             </span>}
       </td>
     ) },
+  // One feedback is one attempt — the same count the Total Attempts filter uses.
+  { id: 'attempts', label: 'Attempts', sortKey: 'attempts', minW: 'min-w-[90px]',
+    cell: (l) => (
+      <td className="px-3 py-2.5 whitespace-nowrap text-center text-xs tabular-nums">
+        {l._count.feedbacks > 0
+          ? <span className="font-semibold text-foreground">{l._count.feedbacks}</span>
+          : <span className="text-muted-foreground">0</span>}
+      </td>
+    ) },
   { id: 'profile', label: 'Profile %', minW: 'min-w-[130px]',
     cell: (_l, { profilingPct, profilingTone }) => (
       <td className="px-3 py-2.5 whitespace-nowrap">

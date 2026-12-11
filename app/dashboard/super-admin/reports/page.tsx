@@ -101,15 +101,24 @@ export default function ReportsPage() {
   const [agentIds, setAgentIds] = useState<string[]>([]);
   const [tlIds, setTlIds] = useState<string[]>([]);
 
-  const { data, isLoading, isFetching } = useQuery<ReportResponse>({
+  const { data, isLoading, isFetching, error } = useQuery<ReportResponse>({
     queryKey: ['agent-report', range, from, to, agentIds, tlIds],
     queryFn: () => {
       const p = new URLSearchParams({ range });
       if (range === 'DATEWISE') { p.set('from', from); p.set('to', to); }
       if (agentIds.length) p.set('agentIds', agentIds.join(','));
       if (tlIds.length) p.set('tlIds', tlIds.join(','));
-      return fetch(`/api/reports/agent-performance?${p}`).then((r) => r.json());
+      // An error body is not a report: throw so the page shows a message
+      // instead of crashing on missing fields.
+      return fetch(`/api/reports/agent-performance?${p}`).then(async (r) => {
+        const json = await r.json().catch(() => null);
+        if (!r.ok || !json?.summary) {
+          throw new Error(typeof json?.error === 'string' ? json.error : 'Could not load the report');
+        }
+        return json as ReportResponse;
+      });
     },
+    retry: false,
     enabled: !!session?.user?.id,
     placeholderData: (prev) => prev,
   });
@@ -340,7 +349,11 @@ export default function ReportsPage() {
         </span>
       </div>
 
-      {isLoading || !data ? (
+      {error && !data ? (
+        <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-6 text-center text-sm text-destructive">
+          {(error as Error).message === 'Forbidden' ? 'Your role does not have access to this report.' : (error as Error).message}
+        </div>
+      ) : isLoading || !data ? (
         <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
       ) : (
         <>
