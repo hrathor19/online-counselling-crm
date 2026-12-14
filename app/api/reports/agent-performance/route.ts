@@ -118,10 +118,22 @@ export async function GET(req: NextRequest) {
 
     // Same scope and the same counting rule for both, so the college table's
     // Dialed column totals to exactly the feedback summary's Total.
-    const [feedbackBreakdown, collegeBreakdown, sourceBreakdown] = await Promise.all([
-      buildFeedbackBreakdown(prisma, breakdownWhere, range as ReportRange, from, to, now),
-      buildCollegeBreakdown(prisma, breakdownWhere, range as ReportRange, from, to, now),
-      buildSourceBreakdown(prisma, breakdownWhere, range as ReportRange, from, to, now),
+    // The *New variants: the same tables limited to leads uploaded in the
+    // window. Sent with the full ones so each section's "Only leads uploaded in
+    // this period" checkbox switches instantly. Overall has no window to be new
+    // in, so they are null there.
+    const r = range as ReportRange;
+    const hasWindow = range !== 'OVERALL';
+    const [
+      feedbackBreakdown, collegeBreakdown, sourceBreakdown,
+      feedbackBreakdownNew, collegeBreakdownNew, sourceBreakdownNew,
+    ] = await Promise.all([
+      buildFeedbackBreakdown(prisma, breakdownWhere, r, from, to, now),
+      buildCollegeBreakdown(prisma, breakdownWhere, r, from, to, now),
+      buildSourceBreakdown(prisma, breakdownWhere, r, from, to, now),
+      hasWindow ? buildFeedbackBreakdown(prisma, breakdownWhere, r, from, to, now, true) : null,
+      hasWindow ? buildCollegeBreakdown(prisma, breakdownWhere, r, from, to, now, true) : null,
+      hasWindow ? buildSourceBreakdown(prisma, breakdownWhere, r, from, to, now, true) : null,
     ]);
 
     // Benchmarking: the KPI targets are organisation-wide, so each agent is
@@ -188,6 +200,9 @@ export async function GET(req: NextRequest) {
       feedbackBreakdown,
       collegeBreakdown,
       sourceBreakdown,
+      feedbackBreakdownNew,
+      collegeBreakdownNew,
+      sourceBreakdownNew,
       benchmarking,
       choices: { agents: agentChoices, tls: tlChoices },
     });

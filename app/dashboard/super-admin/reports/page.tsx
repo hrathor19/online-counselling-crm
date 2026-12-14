@@ -54,6 +54,13 @@ interface ReportResponse {
     sourceTotals: Record<string, number>;
     grandTotal: number;
   };
+  /**
+   * The same three tables limited to leads uploaded in the window, for each
+   * section's "Only leads uploaded in this period" checkbox. Null for Overall.
+   */
+  feedbackBreakdownNew: ReportResponse['feedbackBreakdown'] | null;
+  collegeBreakdownNew: ReportResponse['collegeBreakdown'] | null;
+  sourceBreakdownNew: ReportResponse['sourceBreakdown'] | null;
   benchmarking: { kpi: string; unit: string; period: string; target: number; actual: number | null; pct: number | null }[];
   choices: { agents: { id: string; name: string; employeeCode: string | null }[]; tls: { id: string; name: string }[] };
 }
@@ -90,6 +97,66 @@ function pctTone(pct: number | null) {
   if (pct >= 50) return 'text-amber-600 dark:text-amber-400';
   return 'text-red-500';
 }
+
+/**
+ * "Only leads uploaded in this period" — one per breakdown section, each
+ * independent. Disabled for Overall, which has no period to be new in.
+ */
+function UploadedInPeriodToggle({
+  checked, available, onChange,
+}: { checked: boolean; available: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <label
+      className={cn(
+        'inline-flex h-8 select-none items-center gap-2 rounded-md border px-3 text-xs font-medium transition-colors',
+        !available
+          ? 'cursor-not-allowed border-input bg-background opacity-50'
+          : checked
+            ? 'cursor-pointer border-primary/40 bg-primary/10 text-primary'
+            : 'cursor-pointer border-input bg-background text-foreground hover:bg-muted/60',
+      )}
+      title={
+        available
+          ? 'Count only leads uploaded (or added to the CRM) within the selected dates, not older leads worked in this period'
+          : 'Overall covers all time, so every lead is in the period. Pick Date wise or Weekly to use this.'
+      }
+    >
+      <input
+        type="checkbox"
+        className="h-3.5 w-3.5 cursor-pointer accent-primary disabled:cursor-not-allowed"
+        checked={checked && available}
+        disabled={!available}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      Only leads uploaded in this period
+    </label>
+  );
+}
+
+/** Says how much of the period's work the narrowed table is showing. */
+function UploadedInPeriodBanner({
+  shown, total, onShowAll,
+}: { shown: number; total: number; onShowAll: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 rounded-lg border border-primary/25 bg-primary/5 px-3 py-2 text-xs text-foreground">
+      <Info className="h-3.5 w-3.5 shrink-0 text-primary" />
+      <span>
+        Showing <b className="tabular-nums">{shown.toLocaleString('en-IN')}</b> of{' '}
+        <b className="tabular-nums">{total.toLocaleString('en-IN')}</b> leads worked in this period:
+        only those uploaded in the same period. Older leads worked in it are left out.
+      </span>
+      <button type="button" className="ml-auto font-medium text-primary hover:underline" onClick={onShowAll}>
+        Show all leads
+      </button>
+    </div>
+  );
+}
+
+const EMPTY_FEEDBACK: ReportResponse['feedbackBreakdown'] = { universities: 0, total: 0, rows: [], label: '' };
+const EMPTY_COLLEGE: ReportResponse['collegeBreakdown'] = {
+  label: '', availableOutcomes: [], uncategorisedOutcomes: [], rows: [],
+  totals: { dialed: 0, connected: 0, notConnected: 0, connectedPct: null, outcomes: {} },
+};
 
 export default function ReportsPage() {
   const { data: session } = useSession();
@@ -169,9 +236,14 @@ export default function ReportsPage() {
    * spreadsheet this table replaces: the university count on top, one row per
    * outcome, the total at the foot.
    */
+  // Each section's "Only leads uploaded in this period" switch. The narrowed
+  // tables arrive with the report, so switching is instant.
+  const [fbNewOnly, setFbNewOnly] = useState(false);
+  const fbShowNew = fbNewOnly && !!data?.feedbackBreakdownNew;
+  const fb = (fbShowNew ? data?.feedbackBreakdownNew : data?.feedbackBreakdown) ?? EMPTY_FEEDBACK;
+
   function exportFeedbackCsv() {
-    const fb = data?.feedbackBreakdown;
-    if (!fb) return;
+    if (!data) return;
     const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const lines = [
       ['University/Institution Count', fb.universities],
@@ -181,7 +253,7 @@ export default function ReportsPage() {
     const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `feedback_summary_${fb.label.replace(/\W+/g, '_')}.csv`;
+    a.download = `feedback_summary_${fb.label.replace(/\W+/g, '_')}${fbShowNew ? '_uploaded_in_period' : ''}.csv`;
     a.click();
     URL.revokeObjectURL(a.href);
   }
@@ -190,8 +262,13 @@ export default function ReportsPage() {
   // the server: every outcome's per-college count is already in the response, so
   // changing columns is instant and costs no query.
   const [outcomeCols, setOutcomeCols] = useState<string[] | null>(null);
+  const [cbNewOnly, setCbNewOnly] = useState(false);
+  const cbShowNew = cbNewOnly && !!data?.collegeBreakdownNew;
+  const cb = (cbShowNew ? data?.collegeBreakdownNew : data?.collegeBreakdown) ?? EMPTY_COLLEGE;
   // Memoised so the `?? []` fallback does not mint a fresh array every render,
-  // which would make the memo below recompute each time for nothing.
+  // which would make the memo below recompute each time for nothing. Taken from
+  // the full table even when only new leads are shown, so the columns and the
+  // picker stay put when the checkbox is ticked.
   const available = useMemo(
     () => data?.collegeBreakdown.availableOutcomes ?? [],
     [data?.collegeBreakdown.availableOutcomes],
@@ -211,8 +288,7 @@ export default function ReportsPage() {
   }, [outcomeCols, available]);
 
   function exportCollegeCsv() {
-    const cb = data?.collegeBreakdown;
-    if (!cb) return;
+    if (!data) return;
     const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const head = [
       'University Name', 'Dialed', 'Connected', 'Connected %', 'Not Connected',
@@ -232,7 +308,7 @@ export default function ReportsPage() {
     const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `college_wise_${cb.label.replace(/\W+/g, '_')}.csv`;
+    a.download = `college_wise_${cb.label.replace(/\W+/g, '_')}${cbShowNew ? '_uploaded_in_period' : ''}.csv`;
     a.click();
     URL.revokeObjectURL(a.href);
   }
@@ -241,8 +317,12 @@ export default function ReportsPage() {
   // here rather than on the server — every source's counts are already in the
   // response, so changing the selection is instant.
   const [sourceCols, setSourceCols] = useState<string[] | null>(null);
+  const [srcNewOnly, setSrcNewOnly] = useState(false);
+  const newOnlyAvailable = !!data?.sourceBreakdownNew;
+  const showingNewOnly = srcNewOnly && newOnlyAvailable;
+  const activeSource = showingNewOnly ? data?.sourceBreakdownNew ?? undefined : data?.sourceBreakdown;
   const sourceView = useMemo(() => {
-    const sb = data?.sourceBreakdown;
+    const sb = activeSource;
     if (!sb) return { sources: [] as string[], rows: [] as ReportResponse['sourceBreakdown']['rows'], sourceTotals: {} as Record<string, number>, grandTotal: 0 };
     // Keep only picks that still exist in this window, in the table's A–Z order.
     const picked = sourceCols ? new Set(sourceCols) : null;
@@ -253,8 +333,8 @@ export default function ReportsPage() {
       .filter((r) => r.total > 0);
     const sourceTotals = Object.fromEntries(sources.map((src) => [src, sb.sourceTotals[src] ?? 0]));
     return { sources, rows, sourceTotals, grandTotal: rows.reduce((n, r) => n + r.total, 0) };
-  }, [data?.sourceBreakdown, sourceCols]);
-  const filteringSources = !!sourceCols && sourceView.sources.length < (data?.sourceBreakdown.sources.length ?? 0);
+  }, [activeSource, sourceCols]);
+  const filteringSources = !!sourceCols && sourceView.sources.length < (activeSource?.sources.length ?? 0);
 
   /**
    * The pivot exactly as it is on screen: feedback down the side, one column per
@@ -273,7 +353,7 @@ export default function ReportsPage() {
     const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `source_wise_${sb.label.replace(/\W+/g, '_')}.csv`;
+    a.download = `source_wise_${sb.label.replace(/\W+/g, '_')}${showingNewOnly ? '_uploaded_in_period' : ''}.csv`;
     a.click();
     URL.revokeObjectURL(a.href);
   }
@@ -434,18 +514,31 @@ export default function ReportsPage() {
               <h2 className="text-sm font-semibold">
                 Feedback summary{' '}
                 <span className="font-normal text-muted-foreground">
-                  — every lead worked in this window, counted once under its latest feedback
+                  {fbShowNew
+                    ? '— leads uploaded in this period, counted once under their latest feedback'
+                    : '— every lead worked in this window, counted once under its latest feedback'}
                 </span>
               </h2>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={exportFeedbackCsv}
-                disabled={data.feedbackBreakdown.rows.length === 0}
-              >
-                <Download className="mr-2 h-3.5 w-3.5" /> Download
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <UploadedInPeriodToggle checked={fbNewOnly} available={!!data.feedbackBreakdownNew} onChange={setFbNewOnly} />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={exportFeedbackCsv}
+                  disabled={fb.rows.length === 0}
+                >
+                  <Download className="mr-2 h-3.5 w-3.5" /> Download
+                </Button>
+              </div>
             </div>
+
+            {fbShowNew && (
+              <UploadedInPeriodBanner
+                shown={fb.total}
+                total={data.feedbackBreakdown.total}
+                onShowAll={() => setFbNewOnly(false)}
+              />
+            )}
 
             <div className="overflow-hidden rounded-xl border border-border/60">
               <table className="w-full text-sm">
@@ -456,21 +549,23 @@ export default function ReportsPage() {
                       University/Institution Count
                     </th>
                     <th className="px-4 py-2.5 text-right font-bold tabular-nums">
-                      {data.feedbackBreakdown.universities.toLocaleString('en-IN')}
+                      {fb.universities.toLocaleString('en-IN')}
                     </th>
                   </tr>
                 </thead>
                 <tbody>
-                  {data.feedbackBreakdown.rows.length === 0 ? (
+                  {fb.rows.length === 0 ? (
                     <tr>
                       <td colSpan={3} className="px-4 py-10 text-center text-muted-foreground">
-                        No follow-ups were logged in this window.
+                        {fbShowNew && data.feedbackBreakdown.rows.length > 0
+                          ? 'None of the leads worked in this window were uploaded in it.'
+                          : 'No follow-ups were logged in this window.'}
                       </td>
                     </tr>
                   ) : (
-                    data.feedbackBreakdown.rows.map((r) => {
-                      const share = data.feedbackBreakdown.total > 0
-                        ? (r.leads / data.feedbackBreakdown.total) * 100
+                    fb.rows.map((r) => {
+                      const share = fb.total > 0
+                        ? (r.leads / fb.total) * 100
                         : 0;
                       return (
                         <tr
@@ -506,12 +601,12 @@ export default function ReportsPage() {
                     })
                   )}
                 </tbody>
-                {data.feedbackBreakdown.rows.length > 0 && (
+                {fb.rows.length > 0 && (
                   <tfoot>
                     <tr className="border-t-2 border-border bg-amber-500/15">
                       <td className="px-4 py-2.5 font-bold" colSpan={2}>Total</td>
                       <td className="px-4 py-2.5 text-right font-bold tabular-nums">
-                        {data.feedbackBreakdown.total.toLocaleString('en-IN')}
+                        {fb.total.toLocaleString('en-IN')}
                       </td>
                     </tr>
                   </tfoot>
@@ -526,7 +621,10 @@ export default function ReportsPage() {
               not follow-ups logged. Outcomes nobody used do not appear. Row colour is the
               feedback&rsquo;s category.
               {' '}It will not always match Dialed Calls above: that strip counts active agents only,
-              and counts a lead once for each agent who worked it.
+              and counts a lead once for each agent who worked it. Tick{' '}
+              <b>Only leads uploaded in this period</b> to count just the leads that entered the CRM
+              within the selected dates (their upload date, or the date they were added when there is
+              none).
             </p>
           </section>
 
@@ -536,10 +634,13 @@ export default function ReportsPage() {
               <h2 className="text-sm font-semibold">
                 University / College wise{' '}
                 <span className="font-normal text-muted-foreground">
-                  — the same leads, split by college instead of by outcome
+                  {cbShowNew
+                    ? '— leads uploaded in this period, split by college'
+                    : '— the same leads, split by college instead of by outcome'}
                 </span>
               </h2>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <UploadedInPeriodToggle checked={cbNewOnly} available={!!data.collegeBreakdownNew} onChange={setCbNewOnly} />
                 <MultiSelectFilter
                   placeholder="Outcome columns"
                   options={available.map((o) => ({ value: o, label: o }))}
@@ -555,12 +656,20 @@ export default function ReportsPage() {
                   variant="outline"
                   size="sm"
                   onClick={exportCollegeCsv}
-                  disabled={data.collegeBreakdown.rows.length === 0}
+                  disabled={cb.rows.length === 0}
                 >
                   <Download className="mr-2 h-3.5 w-3.5" /> Download
                 </Button>
               </div>
             </div>
+
+            {cbShowNew && (
+              <UploadedInPeriodBanner
+                shown={cb.totals.dialed}
+                total={data.collegeBreakdown.totals.dialed}
+                onShowAll={() => setCbNewOnly(false)}
+              />
+            )}
 
             <div className="overflow-x-auto rounded-xl border border-border/60">
               <table className="w-full min-w-[820px] text-xs">
@@ -568,16 +677,16 @@ export default function ReportsPage() {
                   {/* Totals sit above the rows, as they do in the sheet this replaces —
                       the headline is read first and the detail is the evidence for it. */}
                   <tr className="bg-amber-500/15 font-bold">
-                    <th className="px-3 py-2.5 text-left whitespace-nowrap">{formatSheetDate(data.collegeBreakdown.label)}</th>
-                    <th className="px-3 py-2.5 text-center tabular-nums">{data.collegeBreakdown.totals.dialed.toLocaleString('en-IN')}</th>
-                    <th className="px-3 py-2.5 text-center tabular-nums">{data.collegeBreakdown.totals.connected.toLocaleString('en-IN')}</th>
+                    <th className="px-3 py-2.5 text-left whitespace-nowrap">{formatSheetDate(cb.label)}</th>
+                    <th className="px-3 py-2.5 text-center tabular-nums">{cb.totals.dialed.toLocaleString('en-IN')}</th>
+                    <th className="px-3 py-2.5 text-center tabular-nums">{cb.totals.connected.toLocaleString('en-IN')}</th>
                     <th className="px-3 py-2.5 text-center tabular-nums">
-                      {data.collegeBreakdown.totals.connectedPct === null ? '—' : `${data.collegeBreakdown.totals.connectedPct}%`}
+                      {cb.totals.connectedPct === null ? '—' : `${cb.totals.connectedPct}%`}
                     </th>
-                    <th className="px-3 py-2.5 text-center tabular-nums">{data.collegeBreakdown.totals.notConnected.toLocaleString('en-IN')}</th>
+                    <th className="px-3 py-2.5 text-center tabular-nums">{cb.totals.notConnected.toLocaleString('en-IN')}</th>
                     {shownOutcomes.map((o) => (
                       <th key={o} className="px-3 py-2.5 text-center tabular-nums">
-                        {(data.collegeBreakdown.totals.outcomes[o] ?? 0).toLocaleString('en-IN')}
+                        {(cb.totals.outcomes[o] ?? 0).toLocaleString('en-IN')}
                       </th>
                     ))}
                   </tr>
@@ -591,14 +700,16 @@ export default function ReportsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {data.collegeBreakdown.rows.length === 0 ? (
+                  {cb.rows.length === 0 ? (
                     <tr>
                       <td colSpan={5 + shownOutcomes.length} className="px-4 py-10 text-center text-muted-foreground">
-                        No follow-ups were logged in this window.
+                        {cbShowNew && data.collegeBreakdown.rows.length > 0
+                          ? 'None of the leads worked in this window were uploaded in it.'
+                          : 'No follow-ups were logged in this window.'}
                       </td>
                     </tr>
                   ) : (
-                    data.collegeBreakdown.rows.map((r) => (
+                    cb.rows.map((r) => (
                       <tr key={r.college} className="border-b border-border/40 last:border-b-0 hover:bg-muted/30">
                         <td className="px-3 py-2 font-medium">{r.college}</td>
                         <td className="px-3 py-2 text-center tabular-nums">{r.dialed.toLocaleString('en-IN')}</td>
@@ -629,15 +740,16 @@ export default function ReportsPage() {
               the Not Connected category, and <strong>Connected</strong> otherwise — the two are
               exhaustive, so they always add back to Dialed. Outcome columns follow a fixed
               sequence so the report reads the same way each week; narrow them with the selector,
-              which is instant because every outcome is already loaded.
+              which is instant because every outcome is already loaded. The checkbox works as in
+              the summary above.
             </p>
             {/* A missing category is the one case the split cannot decide, so it
                 is said out loud rather than folded into a number. */}
-            {data.collegeBreakdown.uncategorisedOutcomes.length > 0 && (
+            {cb.uncategorisedOutcomes.length > 0 && (
               <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-700 dark:text-amber-400">
                 <AlertTriangle className="mr-1 inline h-3 w-3" />
-                <strong>{data.collegeBreakdown.uncategorisedOutcomes.join(', ')}</strong>{' '}
-                {data.collegeBreakdown.uncategorisedOutcomes.length === 1 ? 'has' : 'have'} no
+                <strong>{cb.uncategorisedOutcomes.join(', ')}</strong>{' '}
+                {cb.uncategorisedOutcomes.length === 1 ? 'has' : 'have'} no
                 feedback category, so nothing says whether those calls were answered. They are
                 counted as Not Connected. Set a category in Manage Feedbacks to have them counted
                 properly.
@@ -651,12 +763,17 @@ export default function ReportsPage() {
               <h2 className="text-sm font-semibold">
                 Source wise{' '}
                 <span className="font-normal text-muted-foreground">
-                  — the same leads, by latest feedback and Lead Source
+                  {showingNewOnly
+                    ? '— leads uploaded in this period, by latest feedback and Lead Source'
+                    : '— the same leads, by latest feedback and Lead Source'}
                 </span>
               </h2>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <UploadedInPeriodToggle checked={srcNewOnly} available={newOnlyAvailable} onChange={setSrcNewOnly} />
                 <MultiSelectFilter
                   placeholder="All sources"
+                  // Every source worked in the window, so a pick survives
+                  // ticking the checkbox even if it has no new leads.
                   options={data.sourceBreakdown.sources.map((src) => ({ value: src, label: src }))}
                   selected={sourceCols ?? []}
                   // Empty means "all sources" rather than an empty table.
@@ -675,6 +792,14 @@ export default function ReportsPage() {
                 </Button>
               </div>
             </div>
+
+            {showingNewOnly && data.sourceBreakdownNew && (
+              <UploadedInPeriodBanner
+                shown={data.sourceBreakdownNew.grandTotal}
+                total={data.sourceBreakdown.grandTotal}
+                onShowAll={() => setSrcNewOnly(false)}
+              />
+            )}
 
             <div className="overflow-x-auto rounded-xl border border-border/60">
               <table className="w-full text-xs">
@@ -700,7 +825,11 @@ export default function ReportsPage() {
                       <td colSpan={2 + sourceView.sources.length} className="px-4 py-10 text-center text-muted-foreground">
                         {data.sourceBreakdown.rows.length === 0
                           ? 'No follow-ups were logged in this window.'
-                          : 'None of the selected sources has leads in this window.'}
+                          : showingNewOnly && (data.sourceBreakdownNew?.rows.length ?? 0) === 0
+                            ? 'None of the leads worked in this window were uploaded in it.'
+                            : showingNewOnly
+                              ? 'None of the selected sources has leads uploaded in this window.'
+                              : 'None of the selected sources has leads in this window.'}
                       </td>
                     </tr>
                   ) : (
@@ -752,7 +881,10 @@ export default function ReportsPage() {
               its latest feedback in this window, in the column of its Lead Source. So the Grand
               Total equals the summary&rsquo;s Total when every source is shown. Leads with no Lead
               Source are under &ldquo;(No source)&rdquo;. Empty cells are zero. Pick sources to
-              narrow the table; Download saves exactly what is shown.
+              narrow the table; Download saves exactly what is shown. Tick{' '}
+              <b>Only leads uploaded in this period</b> to count just the leads that entered the CRM
+              within the selected dates (their upload date, or the date they were added when there is
+              none); Grand Total is then lower than the summary&rsquo;s Total by the older leads.
             </p>
           </section>
 

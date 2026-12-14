@@ -258,6 +258,29 @@ export function summariseAgentRows(rows: AgentReportRow[]) {
   };
 }
 
+// ─── "Only leads uploaded in this period" ───────────────────────────────────
+
+/**
+ * Extra condition for a follow-up query (alias `f`) that keeps only leads which
+ * entered the CRM inside the report window: their upload date, or the date the
+ * lead was created when it has no upload date.
+ *
+ * Without it the report counts every lead worked in the window, including ones
+ * uploaded months earlier. Nothing is added when the option is off, or for
+ * Overall, whose window is all time. Being a condition on the lead rather than
+ * the follow-up, it can sit inside the latest-follow-up CTE without changing
+ * which follow-up counts as a lead's latest.
+ */
+function enteredInWindow(window: { from: Date | null; to: Date | null }, on: boolean): Prisma.Sql {
+  if (!on || (!window.from && !window.to)) return Prisma.empty;
+  return Prisma.sql`AND f."leadId" IN (
+    SELECT nl.id FROM "Lead" nl
+    WHERE true
+      ${window.from ? Prisma.sql`AND coalesce(nl."uploadedAt", nl."createdAt") >= ${toUtcSqlTimestamp(window.from)}::timestamp` : Prisma.empty}
+      ${window.to ? Prisma.sql`AND coalesce(nl."uploadedAt", nl."createdAt") <= ${toUtcSqlTimestamp(window.to)}::timestamp` : Prisma.empty}
+  )`;
+}
+
 // ─── Feedback summary ────────────────────────────────────────────────────────
 
 export interface FeedbackBreakdownRow {
@@ -302,8 +325,11 @@ export async function buildFeedbackBreakdown(
   from?: string | null,
   to?: string | null,
   now = new Date(),
+  /** Count only leads uploaded in the window — see enteredInWindow. */
+  uploadedInWindow = false,
 ): Promise<FeedbackBreakdown> {
   const window = reportRange(range, from, to, now);
+  const newOnly = enteredInWindow(window, uploadedInWindow);
   const agents = await db.user.findMany({ where: agentWhere, select: { id: true } });
   const ids = agents.map((a) => a.id);
   if (ids.length === 0) {
@@ -320,6 +346,7 @@ export async function buildFeedbackBreakdown(
     WHERE f."agentId" IN (${Prisma.join(ids)})
       ${window.from ? Prisma.sql`AND f."createdAt" >= ${toUtcSqlTimestamp(window.from)}::timestamp` : Prisma.empty}
       ${window.to ? Prisma.sql`AND f."createdAt" <= ${toUtcSqlTimestamp(window.to)}::timestamp` : Prisma.empty}
+      ${newOnly}
     ORDER BY f."leadId", f."createdAt" DESC
   `;
 
@@ -350,6 +377,7 @@ export async function buildFeedbackBreakdown(
       WHERE f."agentId" IN (${Prisma.join(ids)})
         ${window.from ? Prisma.sql`AND f."createdAt" >= ${toUtcSqlTimestamp(window.from)}::timestamp` : Prisma.empty}
         ${window.to ? Prisma.sql`AND f."createdAt" <= ${toUtcSqlTimestamp(window.to)}::timestamp` : Prisma.empty}
+        ${newOnly}
     `),
   ]);
 
@@ -511,8 +539,11 @@ export async function buildCollegeBreakdown(
   from?: string | null,
   to?: string | null,
   now = new Date(),
+  /** Count only leads uploaded in the window — see enteredInWindow. */
+  uploadedInWindow = false,
 ): Promise<CollegeBreakdown> {
   const window = reportRange(range, from, to, now);
+  const newOnly = enteredInWindow(window, uploadedInWindow);
   const empty: CollegeBreakdown = {
     label: window.label,
     availableOutcomes: [],
@@ -534,6 +565,7 @@ export async function buildCollegeBreakdown(
       WHERE f."agentId" IN (${Prisma.join(ids)})
         ${window.from ? Prisma.sql`AND f."createdAt" >= ${toUtcSqlTimestamp(window.from)}::timestamp` : Prisma.empty}
         ${window.to ? Prisma.sql`AND f."createdAt" <= ${toUtcSqlTimestamp(window.to)}::timestamp` : Prisma.empty}
+        ${newOnly}
       ORDER BY f."leadId", f."createdAt" DESC
     )
     SELECT nullif(btrim(ld.college), '') AS college,
@@ -646,8 +678,11 @@ export async function buildSourceBreakdown(
   from?: string | null,
   to?: string | null,
   now = new Date(),
+  /** Count only leads uploaded in the window — see enteredInWindow. */
+  uploadedInWindow = false,
 ): Promise<SourceBreakdown> {
   const window = reportRange(range, from, to, now);
+  const newOnly = enteredInWindow(window, uploadedInWindow);
   const empty: SourceBreakdown = { label: window.label, sources: [], rows: [], sourceTotals: {}, grandTotal: 0 };
 
   const agents = await db.user.findMany({ where: agentWhere, select: { id: true } });
@@ -663,6 +698,7 @@ export async function buildSourceBreakdown(
       WHERE f."agentId" IN (${Prisma.join(ids)})
         ${window.from ? Prisma.sql`AND f."createdAt" >= ${toUtcSqlTimestamp(window.from)}::timestamp` : Prisma.empty}
         ${window.to ? Prisma.sql`AND f."createdAt" <= ${toUtcSqlTimestamp(window.to)}::timestamp` : Prisma.empty}
+        ${newOnly}
       ORDER BY f."leadId", f."createdAt" DESC
     )
     SELECT nullif(btrim(ld.campaign), '') AS source,
