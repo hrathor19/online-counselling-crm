@@ -180,9 +180,23 @@ export async function POST(req: NextRequest) {
         // name/email/city/state come back here so the blank-filling below can
         // compare in memory. Re-reading each lead instead would be one query
         // per row, and re-uploading a 10,000-row file matches every row.
-        select: { id: true, phone: true, name: true, email: true, city: true, state: true },
+        select: { id: true, phone: true, name: true, email: true, city: true, state: true, status: true },
       });
       const existingByIdentity = new Map(existing.map((l) => [identityKey(l.phone), l.id]));
+
+      /**
+       * Rejected leads are re-submitted, not reported as duplicates.
+       *
+       * Disapproving a batch keeps its leads (status DISAPPROVED) rather than
+       * deleting them, so the usual fix — correct the file, upload it again —
+       * used to match every row to its rejected copy: the row was skipped as
+       * "already in the CRM", and the correction (a new source, say) went
+       * nowhere. Now the first row of the file for a rejected lead takes it
+       * over: its details come from the file, it moves to this batch, and it
+       * goes back to Pending for approval exactly like a new lead. Pending and
+       * approved leads are unaffected and still count as duplicates.
+       */
+      const rejectedIds = new Set(existing.filter((l) => l.status === 'DISAPPROVED').map((l) => l.id));
 
       // Every college/course pair already on file for those leads, fetched in
       // one query rather than per row.
@@ -220,6 +234,12 @@ export async function POST(req: NextRequest) {
       const extraInFile: { identity: string; college: string | null; course: string | null }[] = [];
       const alreadyInDb: typeof resolvedValid = [];
       const repeatedInFile: typeof resolvedValid = [];
+      const pendingReviveInterests: { leadId: string; college: string | null; course: string | null }[] = [];
+      // Rejected leads this file re-submits — see rejectedIds above. One per
+      // lead: the row that revives it; later rows for the same person are
+      // handled like repeats of a new lead.
+      const toRevive: { leadId: string; row: typeof resolvedValid[number] }[] = [];
+      const revivedCc = new Map<string, Set<string>>();
 
       // Identity -> the college/course pairs already claimed by earlier rows of
       // this same file, so the file is de-duplicated against itself too. Not
@@ -248,6 +268,25 @@ export async function POST(req: NextRequest) {
         const cc = `${norm(lead.college)}|${norm(lead.course)}`;
 
         const existingId = existingByIdentity.get(identity);
+        if (existingId && rejectedIds.has(existingId)) {
+          const seenCc = revivedCc.get(existingId);
+          if (!seenCc) {
+            revivedCc.set(existingId, new Set([cc]));
+            toRevive.push({ leadId: existingId, row: lead });
+            continue;
+          }
+          // The same person again later in this file: fill gaps in the reviving
+          // row, and a different college becomes a further interest.
+          const reviving = toRevive.find((r) => r.leadId === existingId);
+          if (reviving) completeFromRow(reviving.row as unknown as Record<string, unknown>, lead);
+          if (seenCc.has(cc)) { repeatedInFile.push(lead); continue; }
+          seenCc.add(cc);
+          if (!interestKeys.has(`${existingId}|${cc}`)) {
+            interestKeys.add(`${existingId}|${cc}`);
+            toMerge.push({ leadId: existingId, college: lead.college ?? null, course: lead.course ?? null, row: lead });
+          }
+          continue;
+        }
         if (existingId) {
           if (interestKeys.has(`${existingId}|${cc}`)) {
             alreadyInDb.push(lead);
@@ -286,7 +325,9 @@ export async function POST(req: NextRequest) {
           fileName,
           uploadedById:     session.user.id,
           totalRecords:     leads.length + clientErrorCount,
-          insertedRecords:  toInsert.length,
+          // Re-submitted rejected leads belong to this batch now, so they are
+          // counted with the new ones.
+          insertedRecords:  toInsert.length + toRevive.length,
           // A merged row is not a new lead, so it is not counted as inserted.
           duplicateRecords: duplicateList.length,
           errorRecords:     totalErrorRecords,
@@ -343,6 +384,54 @@ export async function POST(req: NextRequest) {
             batchId:      batch.id,
           })),
         });
+      }
+
+      /**
+       * Re-submit rejected leads (see rejectedIds). The file is the corrected
+       * version, so a value it gives replaces the stored one; a column it
+       * leaves blank keeps what the lead had. Everything an upload decides for
+       * a new lead is decided again — calling type from the (new) source, Zone
+       * and Deal Type from the college, priority auto-assignment — so a revived
+       * lead is indistinguishable from one uploaded fresh, rejection cleared.
+       */
+      if (toRevive.length > 0) {
+        const callingTypes = toRevive.map(({ row }) => callingTypeForIngest(leadCodeCallingTypeMap, row.campaign));
+        const priorityAgents = await planPriorityAssignments(tx, callingTypes);
+        const now = new Date();
+        const keep = (v: string | null | undefined) => (v ?? '').trim() || undefined;
+        for (const [i, { leadId, row }] of Array.from(toRevive.entries())) {
+          const college = keep(row.college);
+          const attrs = collegeAttributeMap.get((college ?? '').toLowerCase());
+          await tx.lead.update({
+            where: { id: leadId },
+            data: {
+              name:     keep(row.name),
+              email:    keep(row.email)?.toLowerCase(),
+              city:     keep(row.city),
+              state:    keep(row.state),
+              college,
+              course:   keep(row.course),
+              campaign: keep(row.campaign),
+              ...(college ? { leadZone: attrs?.zone ?? null, dealType: attrs?.dealType ?? null } : {}),
+              dataCallingType: callingTypes[i],
+              assignedToId: priorityAgents[i] ?? null,
+              assignedAt:   priorityAgents[i] ? now : null,
+              status:            'PENDING',
+              disapprovedById:   null,
+              disapprovedAt:     null,
+              disapprovalReason: null,
+              batchId:      batch.id,
+              uploadedById: session.user.id,
+              uploadedAt:   now,
+              updatedAt:    now,
+            },
+          });
+          const cc = `${norm(row.college)}|${norm(row.course)}`;
+          if (!interestKeys.has(`${leadId}|${cc}`)) {
+            interestKeys.add(`${leadId}|${cc}`);
+            pendingReviveInterests.push({ leadId, college: row.college ?? null, course: row.course ?? null });
+          }
+        }
       }
 
       /**
@@ -434,6 +523,14 @@ export async function POST(req: NextRequest) {
         await tx.lead.update({ where: { id: leadId }, data });
       }
 
+      // A revived lead's college/course from the corrected file, when it is
+      // not already in its history. Before the merges, so a later row of the
+      // same file for that person stays the newest interest, matching the
+      // columns the merge loop leaves on the lead.
+      for (const r of pendingReviveInterests) {
+        interestRows.push({ ...r, source: 'CSV', createdAt: stamp() });
+      }
+
       for (const m of toMerge) {
         interestRows.push({ leadId: m.leadId, college: m.college, course: m.course, source: 'CSV', createdAt: stamp() });
         // The lead's own columns hold the LATEST interest, so every existing
@@ -450,7 +547,7 @@ export async function POST(req: NextRequest) {
       return {
         batchId:        batch.id,
         fileName:       batch.fileName,
-        inserted:       toInsert.length,
+        inserted:       toInsert.length + toRevive.length,
         duplicates:     duplicateEmails,
         // Split out so the person uploading can tell "this lead is already in
         // the CRM" from "your file lists this lead more than once" — two
@@ -459,6 +556,9 @@ export async function POST(req: NextRequest) {
         repeatedInFile: repeatedInFile.length,
         // Rows that joined an existing student rather than creating a lead.
         merged:         toMerge.length + extraInFile.length,
+        // Previously rejected leads this file corrected and sent back to
+        // approval. Included in `inserted` too: they are this batch's leads.
+        resubmitted:    toRevive.length,
         // Not part of the response — used below to push merged leads.
         mergedLeadIds:  toMerge.map((m) => m.leadId),
         total:          leads.length + clientErrorCount,

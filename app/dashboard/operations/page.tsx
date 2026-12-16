@@ -4,7 +4,7 @@ import { useState, useCallback, useRef, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Upload, FileSpreadsheet, X, CheckCircle, Loader2, AlertCircle,
-  UserPlus, Download, AlertTriangle, CheckCircle2, Gauge,
+  UserPlus, Download, AlertTriangle, CheckCircle2, Gauge, Info,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -47,6 +47,8 @@ interface UploadApiResult {
   alreadyInCrm?: number;
   /** Skipped because the file itself listed the lead more than once. */
   repeatedInFile?: number;
+  /** Previously rejected leads this file corrected and sent back to approval (included in `inserted`). */
+  resubmitted?: number;
   total: number;
   invalidLeads: { row: number; email: string; errors: string[] }[];
 }
@@ -492,6 +494,17 @@ export default function OperationsPage() {
                       <ResultStat label="Successfully Inserted" value={uploadResult.inserted} color="emerald" />
                       <ResultStat label="Duplicates Skipped" value={uploadResult.duplicates.length} color={uploadResult.duplicates.length > 0 ? 'amber' : 'slate'} />
                     </div>
+                    {(uploadResult.resubmitted ?? 0) > 0 && (
+                      <div className="flex items-start gap-2 rounded-md bg-sky-50 border border-sky-200 px-3 py-2 text-xs text-sky-800">
+                        <Info className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                        <span>
+                          <strong>{uploadResult.resubmitted}</strong> of the inserted lead
+                          {uploadResult.resubmitted !== 1 ? 's were' : ' was'} previously rejected in Lead
+                          Approval. {uploadResult.resubmitted !== 1 ? 'They have' : 'It has'} been updated
+                          from this file and sent back for approval, instead of being skipped as duplicates.
+                        </span>
+                      </div>
+                    )}
                     {/* "Already in the CRM" and "listed twice in your file" are
                         different problems with different fixes, so the split is
                         worth showing rather than one lump figure. */}
