@@ -179,6 +179,8 @@ export function MultiSelectFilter({
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
+        aria-haspopup="listbox"
+        aria-expanded={open}
         className={cn(
           'rounded-md border border-input bg-background px-3 text-sm focus:outline-none focus:ring-1 focus:ring-ring flex items-center gap-1.5',
           triggerClassName ?? 'h-8 w-full sm:w-auto sm:min-w-[120px] sm:max-w-[200px]',

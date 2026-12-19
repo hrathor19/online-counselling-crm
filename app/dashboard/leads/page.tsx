@@ -1,14 +1,14 @@
 'use client';
 
 import { Fragment, useState, useMemo, useRef, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { useQuery } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
 import { useSearchParams } from 'next/navigation';
 import { usePermissions } from '@/lib/usePermissions';
 import {
   Search, SlidersHorizontal, X, ChevronDown, Check, Minus, Download, Loader2, ListFilter,
-  ArrowUp, ArrowDown, ChevronsUpDown, GripVertical, Columns3, RotateCcw, ChevronLeft, ChevronRight,
+  ArrowUp, ArrowDown, ChevronsUpDown, GripVertical, Columns3, RotateCcw, ChevronLeft, ChevronRight, Pin,
 } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { LeadDetailDrawer } from '@/components/leads/lead-detail-drawer';
@@ -21,6 +21,7 @@ import { computeProfilingScore, profilingScoreTone } from '@/lib/lead-profiling'
 import { feedbackCategoryTone } from '@/lib/feedback-category-colors';
 import { useToast } from '@/components/ui/use-toast';
 import { useColumnOrder } from '@/lib/use-column-order';
+import { useAutoHideFilters } from '@/lib/use-auto-hide-filters';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -1022,6 +1023,124 @@ export default function AllLeadsPage() {
 
   const filterChange = (fn: () => void) => { fn(); setPage(1); };
 
+  // ── Collapsible filter panel ───────────────────────────────────────────────
+
+  /**
+   * One chip per applied filter, shown in place of the panel once it has
+   * tucked itself away. Search has no chip: the search box never hides.
+   */
+  const appliedChips = useMemo(() => {
+    const fmtDay = (d: string) => {
+      const [y, m, dd] = d.split('-');
+      return y && m && dd ? `${dd}/${m}/${y}` : d;
+    };
+    const span = (a: string, b: string) =>
+      a && b ? `${fmtDay(a)} – ${fmtDay(b)}` : a ? `from ${fmtDay(a)}` : `until ${fmtDay(b)}`;
+    const names = (vals: string[], opts?: { value: string; label: string }[]) =>
+      vals.map((v) => opts?.find((o) => o.value === v)?.label ?? v);
+    const short = (list: string[]) =>
+      list.length <= 2 ? list.join(', ') : `${list.slice(0, 2).join(', ')} +${list.length - 2}`;
+
+    const chips: { key: string; label: string; value: string; full: string; remove: () => void }[] = [];
+    const add = (key: string, label: string, list: string[], remove: () => void) =>
+      chips.push({ key, label, value: short(list), full: list.join(', '), remove });
+
+    if (feedbackMode === 'fresh') {
+      add('feedback', 'Feedback', ['Fresh'], () => selectFeedbackMode('all'));
+    } else if (selectedCategoryIds.length > 0 || selectedOptIds.length > 0) {
+      add('feedback', 'Feedback', [
+        ...selectedCategoryIds.map((id) => feedbackCategories.find((c) => c.id === id)?.name ?? id),
+        ...selectedOptIds.map((id) => feedbackOptions.find((o) => o.id === id)?.label ?? id),
+      ], () => selectFeedbackMode('all'));
+    }
+    if (cities.length)    add('city', 'City', names(cities, cityOptions), () => filterChange(() => setCities([])));
+    if (states.length)    add('state', 'State', names(states, stateOptions), () => filterChange(() => setStates([])));
+    if (courses.length)   add('course', 'Course', names(courses, courseOptions), () => filterChange(() => setCourses([])));
+    if (colleges.length)  add('college', 'College', names(colleges, collegeOptions), () => filterChange(() => setColleges([])));
+    if (campaigns.length) add('campaign', 'Lead Source', names(campaigns, campaignOptions), () => filterChange(() => setCampaigns([])));
+    if (workType)         add('workType', 'Type', [workType], () => filterChange(() => setWorkType('')));
+    if (tlIds.length)     add('tl', 'TL', names(tlIds, tlOptions), () => filterChange(() => setTlIds([])));
+    if (agentIds.length)  add('agent', 'Agent', names(agentIds, agentOptions), () => filterChange(() => setAgentIds([])));
+    if (attemptsParam(attemptsOp, attemptsValue) !== null) {
+      add('attempts', 'Attempts', [`${{ eq: '=', gt: '>', lt: '<' }[attemptsOp]} ${attemptsValue}`],
+        () => filterChange(() => { setAttemptsValue(''); setAttemptsOp('eq'); }));
+    }
+    if (updatedDateFrom || updatedDateTo) {
+      add('updatedAt', 'Updated', [span(updatedDateFrom, updatedDateTo)],
+        () => filterChange(() => { setUpdatedDateFrom(''); setUpdatedDateTo(''); }));
+    }
+    if (assignedDateFrom || assignedDateTo) {
+      add('assignedAt', 'Assigned', [span(assignedDateFrom, assignedDateTo)],
+        () => filterChange(() => { setAssignedDateFrom(''); setAssignedDateTo(''); }));
+    }
+    if (uploadedDateFrom || uploadedDateTo) {
+      add('uploadedAt', 'Uploaded', [span(uploadedDateFrom, uploadedDateTo)],
+        () => filterChange(() => { setUploadedDateFrom(''); setUploadedDateTo(''); }));
+    }
+    return chips;
+    // The setters and helpers are stable for what this reads; the values are listed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    feedbackMode, selectedCategoryIds, selectedOptIds, feedbackCategories, feedbackOptions,
+    cities, states, courses, colleges, campaigns, workType, tlIds, agentIds,
+    cityOptions, stateOptions, courseOptions, collegeOptions, campaignOptions, tlOptions, agentOptions,
+    attemptsOp, attemptsValue, updatedDateFrom, updatedDateTo, assignedDateFrom, assignedDateTo,
+    uploadedDateFrom, uploadedDateTo,
+  ]);
+  const hasApplied = !!search.trim() || appliedChips.length > 0;
+
+  const filterArea = useAutoHideFilters({
+    hasApplied,
+    // A dialog that edits the filters counts as using them.
+    blocked: filterDialogOpen || columnsDialogOpen,
+    storageKey: 'all-leads:auto-hide-filters',
+  });
+  const { poke: pokeFilters, setOpen: setFiltersOpen } = filterArea;
+  const reduceMotion = useReducedMotion();
+
+  // "/" jumps to the search box from anywhere on the page, unless the person
+  // is already typing somewhere or a dialog is open.
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      e.preventDefault();
+      searchInputRef.current?.focus();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  // Overflow is clipped only while the panel animates; once open, dropdown
+  // menus inside it must be free to hang below it. Timed rather than tied to
+  // animation callbacks, so a missed callback can never leave it clipped.
+  const [panelSettled, setPanelSettled] = useState(true);
+  useEffect(() => {
+    setPanelSettled(false);
+    const t = window.setTimeout(() => setPanelSettled(true), reduceMotion ? 0 : 260);
+    return () => window.clearTimeout(t);
+  }, [filterArea.open, reduceMotion]);
+
+  // Any change to a filter restarts the 2-second countdown.
+  const filterSignature = JSON.stringify([
+    search, cities, states, courses, colleges, campaigns, workType, tlIds, agentIds,
+    updatedDateFrom, updatedDateTo, assignedDateFrom, assignedDateTo, uploadedDateFrom, uploadedDateTo,
+    attemptsOp, attemptsValue, feedbackMode, selectedOptIds, selectedCategoryIds, activeFilters,
+  ]);
+  useEffect(() => { pokeFilters(); }, [filterSignature, pokeFilters]);
+
+  // The panel's first state is decided once the saved view is back: a page
+  // that opens with filters already applied (a restored view, a deep link)
+  // starts tucked away, with no animation, so the table is in view at once.
+  const [panelReady, setPanelReady] = useState(false);
+  useEffect(() => {
+    if (!viewRestored || panelReady) return;
+    setFiltersOpen(!hasApplied);
+    setPanelReady(true);
+  }, [viewRestored, panelReady, hasApplied, setFiltersOpen]);
+
   // ── Render ─────────────────────────────────────────────────────────────────
 
   return (
@@ -1089,247 +1208,399 @@ export default function AllLeadsPage() {
         </div>
       </div>
 
-      {/* Feedback filter capsules — All/Fresh are mutually exclusive; categories and options are multi-selectable */}
-      <div className="flex gap-1.5 flex-nowrap sm:flex-wrap mb-4 overflow-x-auto pb-1 -mx-1 px-1 [&>button]:shrink-0 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:[scrollbar-width:auto]">
-        {(['all', 'fresh'] as const).map((mode) => (
-          <button
-            key={mode}
-            onClick={() => selectFeedbackMode(mode)}
+      {/* ── Filters ─────────────────────────────────────────────────────────────
+          Search, the Filters toggle and Clear all never hide. Everything else
+          sits in a panel that tucks itself away 2 seconds after the filters
+          stop being used (see useAutoHideFilters), leaving a row of chips, so
+          the table gets the screen — on a phone the panel alone fills it. */}
+      <div {...filterArea.areaProps} className="mb-2.5">
+        {/* Search on the left; the filter controls grouped on the right; the
+            space between holds the applied-filter chips while the panel is
+            tucked away. On a phone the search takes the first line. */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="group relative w-full sm:w-auto sm:min-w-[18rem] sm:flex-[3] sm:max-w-3xl">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground transition-colors group-focus-within:text-primary" />
+            <input
+              ref={searchInputRef}
+              type="search"
+              inputMode="search"
+              enterKeyHint="search"
+              autoComplete="off"
+              spellCheck={false}
+              aria-label="Search leads"
+              placeholder="Search by Lead ID, name, phone or email"
+              value={search}
+              onChange={(e) => filterChange(() => setSearch(e.target.value))}
+              onKeyDown={(e) => { if (e.key === 'Escape') e.currentTarget.blur(); }}
+              className="h-9 w-full rounded-lg border border-input bg-background pl-9 pr-10 text-sm text-foreground shadow-sm transition-[border-color,box-shadow] placeholder:text-muted-foreground/80 hover:border-foreground/25 focus:border-primary/60 focus:outline-none focus:ring-2 focus:ring-primary/20 [&::-webkit-search-cancel-button]:hidden"
+            />
+            {search ? (
+              <button
+                type="button"
+                onClick={() => { filterChange(() => setSearch('')); searchInputRef.current?.focus(); }}
+                aria-label="Clear search"
+                title="Clear search"
+                className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            ) : (
+              <kbd
+                aria-hidden
+                title="Press / to search"
+                className="pointer-events-none absolute right-2.5 top-1/2 hidden h-5 -translate-y-1/2 items-center rounded border border-border bg-muted/60 px-1.5 font-mono text-[10px] font-medium text-muted-foreground sm:flex group-focus-within:opacity-0"
+              >
+                /
+              </kbd>
+            )}
+          </div>
+
+          {/* Collapsed: what is applied, one line, scrolling sideways when it
+              does not fit. A chip opens the panel; its × drops that filter. */}
+          {!filterArea.open && appliedChips.length > 0 && (
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto sm:flex-[2] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {appliedChips.map((c) => (
+              <motion.span
+                key={c.key}
+                layout={!reduceMotion}
+                initial={reduceMotion ? false : { opacity: 0, scale: 0.92 }}
+                animate={{ opacity: 1, scale: 1 }}
+                className="inline-flex shrink-0 items-center rounded-full border border-primary/30 bg-primary/5 text-[11px] text-foreground"
+              >
+                <button
+                  type="button"
+                  onClick={() => filterArea.setOpen(true)}
+                  title={`${c.label}: ${c.full} — click to edit`}
+                  className="flex max-w-[220px] items-center gap-1 py-1 pl-2.5 pr-1"
+                >
+                  <span className="shrink-0 text-muted-foreground">{c.label}:</span>
+                  <span className="truncate font-medium">{c.value}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={c.remove}
+                  aria-label={`Remove ${c.label} filter`}
+                  title={`Remove ${c.label} filter`}
+                  className="mr-1 rounded-full p-0.5 text-muted-foreground transition-colors hover:bg-primary/15 hover:text-foreground"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </motion.span>
+            ))}
+          </div>
+          )}
+
+          {/* Show/hide and keep-open, as one control. */}
+          <div
             className={cn(
-              'px-3.5 py-1.5 rounded-full text-xs font-medium border transition-colors',
-              feedbackMode === mode && selectedOptIds.length === 0 && selectedCategoryIds.length === 0
-                ? 'bg-primary/20 border-primary/50 text-primary'
-                : 'border-border/60 text-muted-foreground hover:border-border hover:text-foreground',
+              'ml-auto flex h-9 shrink-0 items-stretch overflow-hidden rounded-lg border shadow-sm transition-colors',
+              appliedChips.length > 0 ? 'border-primary/50' : 'border-input',
             )}
           >
-            {mode === 'all' ? 'All' : 'Fresh'}
-          </button>
-        ))}
-
-        {/* Category capsules — self-defined groupings like Hot / Warm / Cold */}
-        {feedbackCategories.length > 0 && (
-          <span className="mx-0.5 hidden sm:block w-px bg-border/60 self-stretch" />
-        )}
-        {feedbackCategories.map((cat) => {
-          const state = categorySelectionState(cat.id);
-          const active = state !== 'none';
-          const tone = feedbackCategoryTone(cat.color);
-          const count = categoryCounts[cat.id] ?? 0;
-          const members = optionsByCategory.get(cat.id) ?? [];
-          return (
             <button
-              key={cat.id}
-              onClick={() => toggleFeedbackCategory(cat.id)}
-              // 'mixed' is the ARIA value for a partially-selected tri-state toggle.
-              aria-pressed={state === 'all' ? 'true' : state === 'some' ? 'mixed' : 'false'}
-              title={
-                members.length === 0
-                  ? `${cat.name} — no feedbacks in this category yet`
-                  : `${state === 'all' ? 'Clear' : 'Select'} all ${members.length} feedback${members.length === 1 ? '' : 's'} in ${cat.name}`
-              }
-              style={active ? tone.chipActiveStyle : undefined}
+              type="button"
+              data-filters-toggle
+              onClick={() => filterArea.setOpen(!filterArea.open)}
+              aria-expanded={filterArea.open}
+              aria-controls="all-leads-filter-panel"
               className={cn(
-                'flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-all duration-150',
-                active && 'text-white',
-                !active && 'border-border/60 bg-background text-muted-foreground hover:border-foreground/40 hover:text-foreground',
+                'flex items-center gap-1.5 px-3 text-xs font-medium transition-colors',
+                appliedChips.length > 0
+                  ? 'bg-primary/10 text-primary hover:bg-primary/15'
+                  : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
               )}
             >
-              {/* Tri-state: dash means only part of the category is selected. */}
-              {state === 'all' ? (
-                <Check className="h-3 w-3 shrink-0" strokeWidth={3} />
-              ) : state === 'some' ? (
-                <Minus className="h-3 w-3 shrink-0" strokeWidth={3} />
-              ) : (
-                <span className="h-1.5 w-1.5 rounded-full shrink-0" style={tone.dotStyle} />
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span className="min-w-[4.75rem] whitespace-nowrap text-left">{filterArea.open ? 'Hide filters' : 'Show filters'}</span>
+              {appliedChips.length > 0 && (
+                <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold text-primary-foreground">
+                  {appliedChips.length}
+                </span>
               )}
-              {cat.name}
-              <span
-                className={cn(
-                  'inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full px-1 text-[10px] font-bold',
-                  active && 'bg-white/25 text-white',
-                )}
-                style={active ? undefined : tone.badgeStyle}
-              >
-                {count}
-              </span>
+              <ChevronDown className={cn('h-3 w-3 transition-transform duration-200', filterArea.open && 'rotate-180')} />
             </button>
-          );
-        })}
-
-        {feedbackOptions.length > 0 && (
-          <span className="mx-0.5 hidden sm:block w-px bg-border/60 self-stretch" />
-        )}
-        {/* Option capsules — grouped by category so a category and its
-            feedbacks read as one block, and tinted in the category's colour
-            when selected so it's obvious which category they belong to. */}
-        {orderedOptions.map((opt) => {
-          const active = isOptionSelected(opt);
-          const tone = opt.category ? feedbackCategoryTone(opt.category.color) : null;
-          return (
             <button
-              key={opt.id}
-              onClick={() => toggleFeedbackOption(opt.id)}
-              aria-pressed={active}
-              title={opt.category ? `${opt.label} · ${opt.category.name}` : opt.label}
-              style={active && tone ? tone.tagStyle : undefined}
+              type="button"
+              onClick={() => {
+                const pin = filterArea.autoHide;
+                filterArea.setAutoHide(!pin);
+                // Pinning means "keep them open", so a pinned panel is shown.
+                if (pin) filterArea.setOpen(true);
+              }}
+              aria-pressed={!filterArea.autoHide}
+              aria-label={filterArea.autoHide ? 'Keep filters open' : 'Let filters hide automatically'}
+              title={filterArea.autoHide
+                ? 'Keep filters open — stop hiding them automatically'
+                : 'Pinned open. Click to hide filters again 2 seconds after you stop using them'}
               className={cn(
-                'flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium border transition-colors',
-                active && !tone && 'bg-primary/20 border-primary/50 text-primary',
-                !active && 'border-border/60 text-muted-foreground hover:border-border hover:text-foreground',
+                'flex w-9 items-center justify-center border-l transition-colors',
+                appliedChips.length > 0 ? 'border-primary/30' : 'border-input',
+                filterArea.autoHide
+                  ? 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+                  : 'bg-primary text-primary-foreground hover:bg-primary/90',
               )}
             >
-              {/* A dot ties an unselected pill to its category at a glance. */}
-              {!active && tone && (
-                <span className="h-1.5 w-1.5 rounded-full shrink-0 opacity-70" style={tone.dotStyle} />
-              )}
-              {active && <Check className="h-3 w-3 shrink-0" strokeWidth={3} />}
-              {opt.label}
+              <Pin className={cn('h-3.5 w-3.5', !filterArea.autoHide && 'fill-current')} />
             </button>
-          );
-        })}
-      </div>
+          </div>
 
-      {/* ── Basic filter row ────────────────────────────────────────────────── */}
-      <div className="flex flex-wrap gap-2 mb-2 items-center">
-
-        {/* Search — stays text */}
-        <div className="relative flex-1 min-w-[160px]">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-          <input type="text" placeholder="Search by Lead ID, name, phone, email…" value={search}
-            onChange={(e) => filterChange(() => setSearch(e.target.value))}
-            className="h-8 w-full rounded-md border border-input bg-background pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
-          />
+          {hasApplied && (
+            <button
+              type="button"
+              onClick={() => { clearAll(); filterArea.setOpen(true); }}
+              className="h-9 shrink-0 px-3 flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/60 border border-input rounded-lg shadow-sm transition-colors"
+            >
+              <X className="h-3 w-3" /> Clear all
+            </button>
+          )}
         </div>
 
-        <MultiSelectFilter placeholder="All Cities"   options={cityOptions}    selected={cities}   onChange={(v) => filterChange(() => setCities(v))}   loading={optsLoading} selectAll />
-        <MultiSelectFilter placeholder="All States"   options={stateOptions}   selected={states}   onChange={(v) => filterChange(() => setStates(v))}   loading={optsLoading} selectAll />
-        <MultiSelectFilter placeholder="All Courses"  options={courseOptions}  selected={courses}  onChange={(v) => filterChange(() => setCourses(v))}  loading={optsLoading} selectAll />
-        <MultiSelectFilter placeholder="All Colleges" options={collegeOptions} selected={colleges} onChange={(v) => filterChange(() => setColleges(v))} loading={optsLoading} selectAll />
+        {panelReady && (
+          <AnimatePresence initial={false}>
+            {filterArea.open && (
+              <motion.div
+                key="filter-panel"
+                id="all-leads-filter-panel"
+                ref={filterArea.panelRef}
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: reduceMotion ? 0 : 0.22, ease: [0.4, 0, 0.2, 1] }}
+                className={cn(!panelSettled && 'overflow-hidden')}
+              >
+                <div className="pt-3">
+                  {/* Feedback filter capsules — All/Fresh are mutually exclusive; categories and options are multi-selectable */}
+                  <div className="flex gap-1.5 flex-nowrap sm:flex-wrap mb-3 overflow-x-auto pb-1 -mx-1 px-1 [&>button]:shrink-0 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:[scrollbar-width:auto]">
+                    {(['all', 'fresh'] as const).map((mode) => (
+                      <button
+                        key={mode}
+                        onClick={() => selectFeedbackMode(mode)}
+                        className={cn(
+                          'px-3.5 py-1.5 rounded-full text-xs font-medium border transition-colors',
+                          feedbackMode === mode && selectedOptIds.length === 0 && selectedCategoryIds.length === 0
+                            ? 'bg-primary/20 border-primary/50 text-primary'
+                            : 'border-border/60 text-muted-foreground hover:border-border hover:text-foreground',
+                        )}
+                      >
+                        {mode === 'all' ? 'All' : 'Fresh'}
+                      </button>
+                    ))}
 
-        {/* Advanced filters dialog trigger */}
-        <button onClick={openFilterDialog}
-          className={cn(
-            'h-8 px-3 flex items-center gap-1.5 text-xs rounded-md border transition-colors',
-            advancedCount > 0
-              ? 'border-primary/60 bg-primary/10 text-primary'
-              : 'border-input text-muted-foreground hover:text-foreground'
-          )}>
-          <ListFilter className="h-3.5 w-3.5" />
-          Advanced
-          {advancedCount > 0 && (
-            <span className="flex h-4 w-4 items-center justify-center rounded-full bg-primary text-[10px] font-bold text-primary-foreground">
-              {advancedCount}
-            </span>
-          )}
-        </button>
+                    {/* Category capsules — self-defined groupings like Hot / Warm / Cold */}
+                    {feedbackCategories.length > 0 && (
+                      <span className="mx-0.5 hidden sm:block w-px bg-border/60 self-stretch" />
+                    )}
+                    {feedbackCategories.map((cat) => {
+                      const state = categorySelectionState(cat.id);
+                      const active = state !== 'none';
+                      const tone = feedbackCategoryTone(cat.color);
+                      const count = categoryCounts[cat.id] ?? 0;
+                      const members = optionsByCategory.get(cat.id) ?? [];
+                      return (
+                        <button
+                          key={cat.id}
+                          onClick={() => toggleFeedbackCategory(cat.id)}
+                          // 'mixed' is the ARIA value for a partially-selected tri-state toggle.
+                          aria-pressed={state === 'all' ? 'true' : state === 'some' ? 'mixed' : 'false'}
+                          title={
+                            members.length === 0
+                              ? `${cat.name} — no feedbacks in this category yet`
+                              : `${state === 'all' ? 'Clear' : 'Select'} all ${members.length} feedback${members.length === 1 ? '' : 's'} in ${cat.name}`
+                          }
+                          style={active ? tone.chipActiveStyle : undefined}
+                          className={cn(
+                            'flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-all duration-150',
+                            active && 'text-white',
+                            !active && 'border-border/60 bg-background text-muted-foreground hover:border-foreground/40 hover:text-foreground',
+                          )}
+                        >
+                          {/* Tri-state: dash means only part of the category is selected. */}
+                          {state === 'all' ? (
+                            <Check className="h-3 w-3 shrink-0" strokeWidth={3} />
+                          ) : state === 'some' ? (
+                            <Minus className="h-3 w-3 shrink-0" strokeWidth={3} />
+                          ) : (
+                            <span className="h-1.5 w-1.5 rounded-full shrink-0" style={tone.dotStyle} />
+                          )}
+                          {cat.name}
+                          <span
+                            className={cn(
+                              'inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full px-1 text-[10px] font-bold',
+                              active && 'bg-white/25 text-white',
+                            )}
+                            style={active ? undefined : tone.badgeStyle}
+                          >
+                            {count}
+                          </span>
+                        </button>
+                      );
+                    })}
 
-        {/* Clear all */}
-        {hasAnyFilter && (
-          <button onClick={clearAll}
-            className="h-8 px-3 flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground border border-input rounded-md">
-            <X className="h-3 w-3" /> Clear all
-          </button>
+                    {feedbackOptions.length > 0 && (
+                      <span className="mx-0.5 hidden sm:block w-px bg-border/60 self-stretch" />
+                    )}
+                    {/* Option capsules — grouped by category so a category and its
+                        feedbacks read as one block, and tinted in the category's colour
+                        when selected so it's obvious which category they belong to. */}
+                    {orderedOptions.map((opt) => {
+                      const active = isOptionSelected(opt);
+                      const tone = opt.category ? feedbackCategoryTone(opt.category.color) : null;
+                      return (
+                        <button
+                          key={opt.id}
+                          onClick={() => toggleFeedbackOption(opt.id)}
+                          aria-pressed={active}
+                          title={opt.category ? `${opt.label} · ${opt.category.name}` : opt.label}
+                          style={active && tone ? tone.tagStyle : undefined}
+                          className={cn(
+                            'flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium border transition-colors',
+                            active && !tone && 'bg-primary/20 border-primary/50 text-primary',
+                            !active && 'border-border/60 text-muted-foreground hover:border-border hover:text-foreground',
+                          )}
+                        >
+                          {/* A dot ties an unselected pill to its category at a glance. */}
+                          {!active && tone && (
+                            <span className="h-1.5 w-1.5 rounded-full shrink-0 opacity-70" style={tone.dotStyle} />
+                          )}
+                          {active && <Check className="h-3 w-3 shrink-0" strokeWidth={3} />}
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Location, course and college, plus the Advanced picker */}
+                  <div className="flex flex-wrap gap-2 items-center">
+
+                    <MultiSelectFilter placeholder="All Cities"   options={cityOptions}    selected={cities}   onChange={(v) => filterChange(() => setCities(v))}   loading={optsLoading} selectAll />
+                    <MultiSelectFilter placeholder="All States"   options={stateOptions}   selected={states}   onChange={(v) => filterChange(() => setStates(v))}   loading={optsLoading} selectAll />
+                    <MultiSelectFilter placeholder="All Courses"  options={courseOptions}  selected={courses}  onChange={(v) => filterChange(() => setCourses(v))}  loading={optsLoading} selectAll />
+                    <MultiSelectFilter placeholder="All Colleges" options={collegeOptions} selected={colleges} onChange={(v) => filterChange(() => setColleges(v))} loading={optsLoading} selectAll />
+
+                    {/* Advanced filters dialog trigger */}
+                    <button onClick={openFilterDialog}
+                      className={cn(
+                        'h-8 px-3 flex items-center gap-1.5 text-xs rounded-md border transition-colors',
+                        advancedCount > 0
+                          ? 'border-primary/60 bg-primary/10 text-primary'
+                          : 'border-input text-muted-foreground hover:text-foreground'
+                      )}>
+                      <ListFilter className="h-3.5 w-3.5" />
+                      Advanced
+                      {advancedCount > 0 && (
+                        <span className="flex h-4 w-4 items-center justify-center rounded-full bg-primary text-[10px] font-bold text-primary-foreground">
+                          {advancedCount}
+                        </span>
+                      )}
+                    </button>
+
+                  </div>
+
+                  {/* ── Active advanced filters ──────────────────────────────────────────── */}
+                  {activeFilters.length > 0 && (
+                    <div className="flex flex-wrap gap-3 mt-2.5 p-3 rounded-lg border border-border/60 bg-muted/10 items-end">
+                      {activeFilters.includes('lastFeedback') && (
+                        <div className="flex flex-col gap-1">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Last Feedback</span>
+                          {/* Shares selectedOptIds with the feedback capsules above, so selecting here also lights up the matching capsule and vice-versa. */}
+                          <MultiSelectFilter placeholder="All Feedback" options={feedbackFilterOptions} selected={selectedOptIds} onChange={(v) => applyFeedbackSelection(selectedCategoryIds, v)} loading={optsLoading} selectAll />
+                        </div>
+                      )}
+                      {activeFilters.includes('attempts') && (
+                        <div className="flex flex-col gap-1">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Total Attempts</span>
+                          <AttemptsFilter
+                            op={attemptsOp}
+                            value={attemptsValue}
+                            onOpChange={(v) => filterChange(() => setAttemptsOp(v))}
+                            onValueChange={(v) => filterChange(() => setAttemptsValue(v))}
+                            controlClassName="h-8 text-sm"
+                          />
+                        </div>
+                      )}
+                      {activeFilters.includes('campaign') && (
+                        <div className="flex flex-col gap-1">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Lead Source</span>
+                          <MultiSelectFilter placeholder="All Campaigns" options={campaignOptions} selected={campaigns} onChange={(v) => filterChange(() => setCampaigns(v))} loading={optsLoading} selectAll />
+                        </div>
+                      )}
+                      {activeFilters.includes('workType') && (
+                        <div className="flex flex-col gap-1">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Type</span>
+                          <select
+                            value={workType}
+                            onChange={(e) => filterChange(() => setWorkType(e.target.value))}
+                            className="h-8 rounded-md border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring min-w-[120px]"
+                          >
+                            <option value="">All Types</option>
+                            <option value="WFH">WFH</option>
+                            <option value="WFO">WFO</option>
+                          </select>
+                        </div>
+                      )}
+                      {activeFilters.includes('tl') && showTlFilter && (
+                        <div className="flex flex-col gap-1">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Counselling TL</span>
+                          <MultiSelectFilter placeholder="All TLs" options={tlOptions} selected={tlIds} onChange={(v) => filterChange(() => setTlIds(v))} selectAll />
+                        </div>
+                      )}
+                      {activeFilters.includes('agent') && showAgentFilter && (
+                        <div className="flex flex-col gap-1">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Counselling Agent</span>
+                          <MultiSelectFilter placeholder="All Agents" options={agentOptions} selected={agentIds} onChange={(v) => filterChange(() => setAgentIds(v))} selectAll />
+                        </div>
+                      )}
+                      {activeFilters.includes('updatedAt') && (
+                        <>
+                          <div className="flex flex-col gap-1">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Updated From</span>
+                            <input type="date" value={updatedDateFrom} onChange={(e) => filterChange(() => setUpdatedDateFrom(e.target.value))}
+                              className="h-8 rounded-md border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring min-w-[140px]" />
+                          </div>
+                          <div className="flex flex-col gap-1">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Updated To</span>
+                            <input type="date" value={updatedDateTo} min={updatedDateFrom || undefined} onChange={(e) => filterChange(() => setUpdatedDateTo(e.target.value))}
+                              className="h-8 rounded-md border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring min-w-[140px]" />
+                          </div>
+                        </>
+                      )}
+                      {activeFilters.includes('assignedAt') && (
+                        <>
+                          <div className="flex flex-col gap-1">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Assigned From</span>
+                            <input type="date" value={assignedDateFrom} onChange={(e) => filterChange(() => setAssignedDateFrom(e.target.value))}
+                              className="h-8 rounded-md border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring min-w-[140px]" />
+                          </div>
+                          <div className="flex flex-col gap-1">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Assigned To</span>
+                            <input type="date" value={assignedDateTo} min={assignedDateFrom || undefined} onChange={(e) => filterChange(() => setAssignedDateTo(e.target.value))}
+                              className="h-8 rounded-md border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring min-w-[140px]" />
+                          </div>
+                        </>
+                      )}
+                      {activeFilters.includes('uploadedAt') && (
+                        <>
+                          <div className="flex flex-col gap-1">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Uploaded From</span>
+                            <input type="date" value={uploadedDateFrom} onChange={(e) => filterChange(() => setUploadedDateFrom(e.target.value))}
+                              className="h-8 rounded-md border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring min-w-[140px]" />
+                          </div>
+                          <div className="flex flex-col gap-1">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Uploaded To</span>
+                            <input type="date" value={uploadedDateTo} min={uploadedDateFrom || undefined} onChange={(e) => filterChange(() => setUploadedDateTo(e.target.value))}
+                              className="h-8 rounded-md border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring min-w-[140px]" />
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         )}
       </div>
-
-      {/* ── Active advanced filters ──────────────────────────────────────────── */}
-      {activeFilters.length > 0 && (
-        <div className="flex flex-wrap gap-3 mb-3 p-3 rounded-lg border border-border/60 bg-muted/10 items-end">
-          {activeFilters.includes('lastFeedback') && (
-            <div className="flex flex-col gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Last Feedback</span>
-              {/* Shares selectedOptIds with the feedback capsules above, so selecting here also lights up the matching capsule and vice-versa. */}
-              <MultiSelectFilter placeholder="All Feedback" options={feedbackFilterOptions} selected={selectedOptIds} onChange={(v) => applyFeedbackSelection(selectedCategoryIds, v)} loading={optsLoading} selectAll />
-            </div>
-          )}
-          {activeFilters.includes('attempts') && (
-            <div className="flex flex-col gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Total Attempts</span>
-              <AttemptsFilter
-                op={attemptsOp}
-                value={attemptsValue}
-                onOpChange={(v) => filterChange(() => setAttemptsOp(v))}
-                onValueChange={(v) => filterChange(() => setAttemptsValue(v))}
-                controlClassName="h-8 text-sm"
-              />
-            </div>
-          )}
-          {activeFilters.includes('campaign') && (
-            <div className="flex flex-col gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Lead Source</span>
-              <MultiSelectFilter placeholder="All Campaigns" options={campaignOptions} selected={campaigns} onChange={(v) => filterChange(() => setCampaigns(v))} loading={optsLoading} selectAll />
-            </div>
-          )}
-          {activeFilters.includes('workType') && (
-            <div className="flex flex-col gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Type</span>
-              <select
-                value={workType}
-                onChange={(e) => filterChange(() => setWorkType(e.target.value))}
-                className="h-8 rounded-md border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring min-w-[120px]"
-              >
-                <option value="">All Types</option>
-                <option value="WFH">WFH</option>
-                <option value="WFO">WFO</option>
-              </select>
-            </div>
-          )}
-          {activeFilters.includes('tl') && showTlFilter && (
-            <div className="flex flex-col gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Counselling TL</span>
-              <MultiSelectFilter placeholder="All TLs" options={tlOptions} selected={tlIds} onChange={(v) => filterChange(() => setTlIds(v))} selectAll />
-            </div>
-          )}
-          {activeFilters.includes('agent') && showAgentFilter && (
-            <div className="flex flex-col gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Counselling Agent</span>
-              <MultiSelectFilter placeholder="All Agents" options={agentOptions} selected={agentIds} onChange={(v) => filterChange(() => setAgentIds(v))} selectAll />
-            </div>
-          )}
-          {activeFilters.includes('updatedAt') && (
-            <>
-              <div className="flex flex-col gap-1">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Updated From</span>
-                <input type="date" value={updatedDateFrom} onChange={(e) => filterChange(() => setUpdatedDateFrom(e.target.value))}
-                  className="h-8 rounded-md border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring min-w-[140px]" />
-              </div>
-              <div className="flex flex-col gap-1">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Updated To</span>
-                <input type="date" value={updatedDateTo} min={updatedDateFrom || undefined} onChange={(e) => filterChange(() => setUpdatedDateTo(e.target.value))}
-                  className="h-8 rounded-md border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring min-w-[140px]" />
-              </div>
-            </>
-          )}
-          {activeFilters.includes('assignedAt') && (
-            <>
-              <div className="flex flex-col gap-1">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Assigned From</span>
-                <input type="date" value={assignedDateFrom} onChange={(e) => filterChange(() => setAssignedDateFrom(e.target.value))}
-                  className="h-8 rounded-md border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring min-w-[140px]" />
-              </div>
-              <div className="flex flex-col gap-1">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Assigned To</span>
-                <input type="date" value={assignedDateTo} min={assignedDateFrom || undefined} onChange={(e) => filterChange(() => setAssignedDateTo(e.target.value))}
-                  className="h-8 rounded-md border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring min-w-[140px]" />
-              </div>
-            </>
-          )}
-          {activeFilters.includes('uploadedAt') && (
-            <>
-              <div className="flex flex-col gap-1">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Uploaded From</span>
-                <input type="date" value={uploadedDateFrom} onChange={(e) => filterChange(() => setUploadedDateFrom(e.target.value))}
-                  className="h-8 rounded-md border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring min-w-[140px]" />
-              </div>
-              <div className="flex flex-col gap-1">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Uploaded To</span>
-                <input type="date" value={uploadedDateTo} min={uploadedDateFrom || undefined} onChange={(e) => filterChange(() => setUploadedDateTo(e.target.value))}
-                  className="h-8 rounded-md border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring min-w-[140px]" />
-              </div>
-            </>
-          )}
-        </div>
-      )}
 
       {/* ── Table ────────────────────────────────────────────────────────────── */}
       <div className={cn('flex-1 overflow-auto rounded-lg border border-border/60 transition-opacity duration-150', isFetching && 'opacity-60')}>
