@@ -78,5 +78,10 @@ export function triggerCelebration() {
 
 /** Returns true if the feedback label is a celebration-worthy milestone */
 export function isCelebrationFeedback(label: string) {
-  return /admission\s*done|application\s*done/i.test(label);
+  return (
+    /admission\s*done|application\s*done/i.test(label) ||
+    // "Converted" exactly (any case, surrounding spaces ignored), so a label
+    // such as "Not Converted" never sets off a celebration.
+    /^\s*converted\s*$/i.test(label)
+  );
 }
