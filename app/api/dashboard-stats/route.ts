@@ -5,6 +5,7 @@ import { prisma } from '@/lib/prisma';
 import { istStartOfDay, istEndOfDay, istStartOfToday, istDayKey, istShiftDays, toUtcSqlTimestamp } from '@/lib/ist-time';
 import { parseCsvFilterValues } from '@/lib/csv-filter-value';
 import { Prisma } from '@prisma/client';
+import { excludeImportedFeedback } from '@/lib/imported-feedback';
 
 /**
  * A short per-viewer cache.
@@ -224,9 +225,12 @@ export async function GET(request: Request) {
     // ── Top agents ───────────────────────────────────────────────────────────
     let topAgents: { name: string; callCount: number; todayCount: number }[] = [];
     if (role !== 'OPERATIONS' && role !== 'COUNSELLING_AGENT') {
+      // Calls made in this CRM only: imported history is stored under the
+      // person who ran the import and would otherwise put them on top.
       const topFeedbacks = await prisma.leadFeedback.groupBy({
         by: ['agentId'],
         where: {
+          ...excludeImportedFeedback,
           ...(dateRange ? { createdAt: dateRange } : {}),
           ...(teamAgentIds.length > 0 ? { agentId: { in: teamAgentIds } } : {}),
         },
@@ -245,7 +249,7 @@ export async function GET(request: Request) {
           // "X today" chip on the leaderboard — makes it feel live
           prisma.leadFeedback.groupBy({
             by: ['agentId'],
-            where: { agentId: { in: agentIds }, createdAt: { gte: todayStart } },
+            where: { ...excludeImportedFeedback, agentId: { in: agentIds }, createdAt: { gte: todayStart } },
             _count: { id: true },
           }),
         ]);

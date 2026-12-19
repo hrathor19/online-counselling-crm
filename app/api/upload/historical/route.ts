@@ -10,6 +10,7 @@ import { callingTypeForIngest } from '@/lib/lead-code';
 import { identityKey } from '@/lib/lead-interest';
 import { phoneError } from '@/lib/phone';
 import { parseExportDate } from '@/lib/historical-import';
+import { IMPORT_REMARK } from '@/lib/imported-feedback';
 
 /**
  * Import of leads that were already worked elsewhere, keeping their feedback
@@ -48,7 +49,6 @@ const bodySchema = z.object({
   rows:     z.array(rowSchema).min(1).max(15000),
 });
 
-const IMPORT_REMARK = 'Imported from previous records';
 
 export async function POST(req: NextRequest) {
   try {
